@@ -14,16 +14,12 @@
                    accept=".xlsx" required>
             <button type="submit" class="btn btn-primary">Сверить</button>
         </div>
-        <p class="form-text mb-0">Проверка на дату и время из ячейки B4. Сверяются борта выбранного парка с «НЕФАЗ» в колонке B.</p>
     </form>
     {% if error %}
     <p class="alert alert-danger" role="alert">{{ error }}</p>
     {% endif %}
     {% if cutoff %}
-    <p class="mb-2">Сводка на {{ cutoff }} МСК · строк по парку {{ total }} · в результате {{ found }}</p>
-    {% if mail_synced_until %}
-    <p class="text-muted mb-2">Почта проверена по {{ mail_synced_until }} МСК</p>
-    {% endif %}
+    <p class="mb-2">Сводка от {{ cutoff }} · НЕФАЗ - {{ total }} · На корректировку - {{ found }}</p>
     {% for warning in warnings %}
     <p class="alert alert-warning py-2" role="status">{{ warning }}</p>
     {% endfor %}
