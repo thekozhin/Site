@@ -19,6 +19,8 @@ def workbook():
     sheet['A10'], sheet['D10'] = 162600, 'Кузов: Сиденье водителя - замена'
     sheet['A11'], sheet['D11'] = 162604, 'Автошины: Спустило колесо'
     sheet['A12'], sheet['D12'] = 162613, 'Рулевое управление: Стук рулевого механизма'
+    sheet['B10'], sheet['B11'], sheet['B12'] = 'НЕФАЗ 5299', 'автобус Нефаз 5299', 'НЕФАЗ 5299'
+    sheet['A13'], sheet['B13'], sheet['D13'] = 162611, 'ЛиАЗ 621365', 'Автошины: Спустило колесо'
     output = BytesIO()
     book.save(output)
     output.seek(0)
@@ -29,6 +31,7 @@ def test_parse_summary_and_require_all_non_tire_defects():
     cutoff, rows = read_summary(workbook())
     assert cutoff == CUTOFF
     assert rows[0] == ('162600', 'Кузов: Сиденье водителя - замена')
+    assert {board for board, _ in rows} == {'162600', '162604', '162613'}
     assert non_tire_defects(rows[1][1]) == ''
     assert non_tire_defects('Автошины: Износ; Кузов: Сиденье водителя') == 'Кузов: Сиденье водителя'
     assert covers_repair_defects('Сиденье водителя, замена', rows[0][1])
@@ -61,6 +64,7 @@ def test_summary_upload_scopes_rows_to_selected_park(app_ctx, monkeypatch):
         mod.Car(bort='162600', location='14 парк'),
         mod.Car(bort='162604', location='14 парк'),
         mod.Car(bort='162613', location='1 парк'),
+        mod.Car(bort='162611', location='14 парк'),
     ])
     mod.db.session.commit()
     mail = Mock(return_value=({('162600', 'Кузов: Сиденье водителя - замена'):
@@ -78,6 +82,7 @@ def test_summary_upload_scopes_rows_to_selected_park(app_ctx, monkeypatch):
     assert '162600 - отписан в почте 28.11.2026 в 05-11' in html
     assert '162604 - шины' in html
     assert '162613' not in html
+    assert '162611' not in html
     assert mail.call_args.args[3] == [('162600', 'Кузов: Сиденье водителя - замена')]
 
 
@@ -182,3 +187,14 @@ def test_incontrol_search_reads_beyond_four_pages(app_ctx):
     assert warning is None
     assert answers[row] == f'InControl №162601 выполнено {when:%d.%m.%Y в %H-%M}'
     client.phase_at.assert_called_once_with(162601, 1069, CUTOFF)
+
+
+
+def test_covers_defects_when_summary_category_contains_a_comma():
+    source = 'Гидрозамедлитель\nЕБС горит контрольная лампа, жел\nГабариты'
+    expected = (
+        'Тормозная система: ЕБС горит контрольная лампа - жел; '
+        'АКПП, карданная передача: Гидрозамедлитель; Освещение и световая сигнализация: Габариты'
+    )
+    assert covers_repair_defects(source, expected)
+    assert not covers_repair_defects(source, expected + '; Кузов: Замок технологического люка')

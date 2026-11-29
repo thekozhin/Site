@@ -26,7 +26,7 @@ INCONTROL_PAGE_LIMIT = 24
 
 
 def read_summary(upload):
-    """Прочитать время B4, борт A и перечень неисправностей D."""
+    """Прочитать время B4, борт A, марку B и неисправности D."""
     payload = upload.read(MAX_UPLOAD + 1)
     if len(payload) > MAX_UPLOAD:
         raise ValueError('Размер файла превышает 4 МБ.')
@@ -55,15 +55,16 @@ def read_summary(upload):
             for values in sheet.iter_rows(min_row=5, max_col=4, max_row=sheet.max_row or MAX_ROWS,
                                           values_only=True):
                 board = str(values[0] or '').strip().removesuffix('.0')
+                brand = str(values[1] or '').casefold()
                 description = str(values[3] or '').strip()
-                if re.fullmatch(r'[0-9]{6}', board) and description:
+                if 'нефаз' in brand and re.fullmatch(r'[0-9]{6}', board) and description:
                     rows.append((board, description))
         finally:
             workbook.close()
     except (BadZipFile, InvalidFileException, KeyError, OSError, SyntaxError) as exc:
         raise ValueError('Не удалось прочитать книгу Excel. Загрузите файл .xlsx.') from exc
     if not rows:
-        raise ValueError('В колонках A и D нет бортов с описаниями неисправностей.')
+        raise ValueError('В сводке нет строк с «НЕФАЗ» в колонке B, бортом в A и неисправностью в D.')
     return cutoff, list(dict.fromkeys(rows))
 
 

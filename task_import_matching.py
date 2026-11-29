@@ -126,7 +126,7 @@ def covers_repair_defects(source, requested):
     def defect_words(description):
         cleaned = _SEPARATORS.split(description)
         return [words for fragment in cleaned
-                for _, words in _items(re.sub(r'^\s*[А-Яа-яЁёA-Za-z ]+:\s*', '', fragment, count=1))]
+                for _, words in _items(re.sub(r'^\s*[А-Яа-яЁёA-Za-z ,]+:\s*', '', fragment, count=1))]
 
     existing = defect_words(source)
     expected = defect_words(requested)
