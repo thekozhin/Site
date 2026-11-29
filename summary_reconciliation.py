@@ -22,6 +22,7 @@ MAX_UPLOAD = 4 * 1024 * 1024
 MAX_UNPACKED = 24 * 1024 * 1024
 MAX_ROWS = 3000
 HISTORY_DAYS = 7
+INCONTROL_PAGE_LIMIT = 24
 
 
 def read_summary(upload):
@@ -163,14 +164,22 @@ def reconcile_incontrol(integration, park, cutoff, pending, candidates):
         start_epoch = (cutoff - timedelta(days=HISTORY_DAYS)).replace(tzinfo=MOSCOW).timestamp()
         cutoff_epoch = cutoff.replace(tzinfo=MOSCOW).timestamp()
         recent = {}
-        for page in range(1, 5):
-            data = client._get('/tasks/', [('ordering', '-creation_date'), ('per_page', 100), ('page', page)], org)
-            rows = data['results']
-            recent.update((str(item['id']), item) for item in rows if board_of(item) in boards)
-            if not data.get('next') or (rows and rows[-1].get('creation_date', 0) < start_epoch):
+        for page in range(1, INCONTROL_PAGE_LIMIT + 1):
+            try:
+                data = client._get('/tasks/', [('ordering', '-creation_date'), ('per_page', 100), ('page', page)], org)
+                rows = data['results']
+                recent.update((str(item['id']), item) for item in rows if board_of(item) in boards)
+                if not data.get('next') or (rows and rows[-1]['creation_date'] < start_epoch):
+                    break
+            except (IncontrolError, ValueError, KeyError, TypeError) as exc:
+                incomplete = True
+                integration.application.logger.warning('summary-incontrol: парк=%s страница=%s ошибка=%s',
+                                                       park, page, type(exc).__name__)
                 break
         else:
             incomplete = True
+            integration.application.logger.info('summary-incontrol: парк=%s достигнут лимит страниц=%s',
+                                                park, INCONTROL_PAGE_LIMIT)
         for key, item in recent.items():
             board = board_of(item)
             if ((item.get('type_work') or {}).get('work_name') not in ALLOWED_WORK_NAMES
@@ -189,8 +198,10 @@ def reconcile_incontrol(integration, park, cutoff, pending, candidates):
             if known:
                 answers.pop(row, None)
                 check_phase(row, max(known, key=known.get))
-    except (IncontrolError, ValueError, KeyError, TypeError):
+    except (IncontrolError, ValueError, KeyError, TypeError) as exc:
         incomplete = True
+        integration.application.logger.warning('summary-incontrol: парк=%s этапы или вход, ошибка=%s',
+                                               park, type(exc).__name__)
     finally:
         client.session.close()
     warning = 'InControl проверен частично. В результате только подтверждённые этапы.' if incomplete else None

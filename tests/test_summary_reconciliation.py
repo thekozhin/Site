@@ -143,3 +143,32 @@ def test_mail_index_resumes_and_summary_uses_only_confirmed_replies(app_ctx, mon
     assert answers == {row: f"отписан в почте {sent:%d.%m.%Y в %H-%M}"}
     answers, _, _ = reconcile_mail(integration, '14 парк', sent - timedelta(seconds=1), [row], defaultdict(list))
     assert not answers
+
+
+def test_incontrol_search_reads_beyond_four_pages(app_ctx):
+    from collections import defaultdict
+    from summary_reconciliation import reconcile_incontrol
+    from yandex_mail import MOSCOW
+
+    row = ('162600', 'Кузов: Сиденье водителя - замена')
+    created = (CUTOFF - timedelta(days=5)).replace(tzinfo=MOSCOW).timestamp()
+    task = {
+        'id': 162601,
+        'creation_date': created,
+        'organization_performer': {'id': 1069},
+        'serviced_object': {'additional_fields': [{'field_name': 'Бортовой номер', 'value': row[0]}]},
+        'type_work': {'work_name': 'Заявка на ремонт'},
+        'task_description': 'Сиденье водителя, замена',
+    }
+    client = Mock()
+    client._get.side_effect = [
+        {'next': True, 'results': [{**task, 'serviced_object': {}}]} for _ in range(4)
+    ] + [{'next': False, 'results': [task]}]
+    when = CUTOFF - timedelta(days=1)
+    client.phase_at.return_value = ('выполнено', when)
+    integration = Mock(enabled=True)
+    integration._make_incontrol_client.return_value = client
+    answers, warning = reconcile_incontrol(integration, '14 парк', CUTOFF, [row], defaultdict(list))
+    assert warning is None
+    assert answers[row] == f'InControl №162601 выполнено {when:%d.%m.%Y в %H-%M}'
+    client.phase_at.assert_called_once_with(162601, 1069, CUTOFF)
