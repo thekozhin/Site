@@ -131,22 +131,26 @@ def reconcile_mail(integration, park, cutoff, pending, indexed):
         originals[board].append((received, description, sent))
 
     answers = {}
+    unrelated_replies = set()
     for board, defects in pending:
-        matches = [(received, sent) for received, description, sent in (*indexed[board], *originals[board])
+        evidence = (*indexed[board], *originals[board])
+        matches = [(received, sent) for received, description, sent in evidence
                    if covers_repair_defects(description, defects)]
+        if not matches and any(sent for _, _, sent in evidence):
+            unrelated_replies.add((board, defects))
         newest = max(matches, key=lambda item: (item[0], item[1] is not None), default=None)
         if newest and newest[1]:
             answers[board, defects] = f'отписан в почте {stamp(newest[1])}'
-    return answers, synced_until, warning
+    return answers, synced_until, warning, unrelated_replies
 
 
 def reconcile_incontrol(integration, park, cutoff, pending, candidates):
     """Найти заявки и сверить этап по истории на момент B4."""
     if not pending:
-        return {}, None
+        return {}, None, set()
     org = park_to_org(park)
     if not org or not integration.enabled:
-        return {}, 'Проверка InControl для выбранного парка недоступна.'
+        return {}, 'Проверка InControl для выбранного парка недоступна.', set()
     boards = {row[0] for row in pending}
     matches = {row: {remote_id: created_at for description, remote_id, created_at in candidates[row[0]]
                      if covers_repair_defects(description, row[1])} for row in pending}
@@ -211,7 +215,7 @@ def reconcile_incontrol(integration, park, cutoff, pending, candidates):
     finally:
         client.session.close()
     warning = 'InControl проверен частично. В результате только подтверждённые этапы.' if incomplete else None
-    return answers, warning
+    return answers, warning, {row for row, known in matches.items() if known}
 
 
 def register_summary_reconciliation(app, db, task_model, fleet_models, mail, incontrol):
@@ -247,17 +251,22 @@ def register_summary_reconciliation(app, db, task_model, fleet_models, mail, inc
             covers_repair_defects(description, row[1]) for description in history[row[0]]
         )))
         repair_rows = list(dict.fromkeys(row for row in scoped if row[1]))
-        mail_answers, synced_until, mail_warning = (
-            reconcile_mail(mail, park, cutoff, pending, indexed) if pending else ({}, None, None)
+        mail_answers, synced_until, mail_warning, unrelated_replies = (
+            reconcile_mail(mail, park, cutoff, pending, indexed) if pending else ({}, None, None, set())
         )
         db.session.remove()
-        remote_answers, remote_warning = reconcile_incontrol(incontrol, park, cutoff, repair_rows, candidates)
+        remote_answers, remote_warning, remote_matches = reconcile_incontrol(
+            incontrol, park, cutoff, repair_rows, candidates,
+        )
         output = []
         for row in scoped:
             board, defects = row
             reasons = [reply for reply in (mail_answers.get(row), remote_answers.get(row)) if reply]
             if not defects:
                 reasons = ['шины']
+            elif (not reasons and not mail_warning and not remote_warning
+                  and row in unrelated_replies and row not in remote_matches):
+                reasons = ['заявки нет']
             if reasons:
                 output.append(f'{board} - ' + '; '.join(reasons))
         output = list(dict.fromkeys(output))

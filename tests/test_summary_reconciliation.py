@@ -68,9 +68,9 @@ def test_summary_upload_scopes_rows_to_selected_park(app_ctx, monkeypatch):
     ])
     mod.db.session.commit()
     mail = Mock(return_value=({('162600', 'Кузов: Сиденье водителя - замена'):
-                              'отписан в почте 28.11.2026 в 05-11'}, None, None))
+                              'отписан в почте 28.11.2026 в 05-11'}, None, None, set()))
     monkeypatch.setattr('summary_reconciliation.reconcile_mail', mail)
-    monkeypatch.setattr('summary_reconciliation.reconcile_incontrol', Mock(return_value=({}, None)))
+    monkeypatch.setattr('summary_reconciliation.reconcile_incontrol', Mock(return_value=({}, None, set())))
     client = mod.application.test_client()
     with client.session_transaction() as session:
         session['_user_id'] = str(user.id)
@@ -84,6 +84,15 @@ def test_summary_upload_scopes_rows_to_selected_park(app_ctx, monkeypatch):
     assert '162613' not in html
     assert '162611' not in html
     assert mail.call_args.args[3] == [('162600', 'Кузов: Сиденье водителя - замена')]
+
+    row = ('162600', 'Кузов: Сиденье водителя - замена')
+    mail.return_value = ({}, None, None, {row})
+    response = client.post('/summary-reconciliation', data={'summary': (workbook(), 'summary.xlsx')})
+    assert '162600 - заявки нет' in response.get_data(as_text=True)
+    monkeypatch.setattr('summary_reconciliation.reconcile_incontrol', Mock(return_value=({}, None, {row})))
+    response = client.post('/summary-reconciliation', data={'summary': (workbook(), 'summary.xlsx')})
+    assert '162600 - заявки нет' not in response.get_data(as_text=True)
+
 
 
 def test_mail_index_resumes_and_summary_uses_only_confirmed_replies(app_ctx, monkeypatch):
@@ -152,11 +161,17 @@ def test_mail_index_resumes_and_summary_uses_only_confirmed_replies(app_ctx, mon
 
     monkeypatch.setattr(integration, '_mailbox', Mock(side_effect=AssertionError('Сводка не читает IMAP')))
     row = ('162600', 'Кузов: Сиденье водителя - замена')
-    answers, synced_until, warning = reconcile_mail(integration, '14 парк', cutoff, [row], defaultdict(list))
+    answers, synced_until, warning, unrelated = reconcile_mail(integration, '14 парк', cutoff, [row], defaultdict(list))
+    assert not unrelated
     assert synced_until == now
     assert warning is None
     assert answers == {row: f"отписан в почте {sent:%d.%m.%Y в %H-%M}"}
-    answers, _, _ = reconcile_mail(integration, '14 парк', sent - timedelta(seconds=1), [row], defaultdict(list))
+    gto = ('162600', 'ГТО: Не прошла ГТО')
+    answers, _, _, unrelated = reconcile_mail(integration, '14 парк', cutoff, [gto], defaultdict(list))
+    assert not answers
+    assert unrelated == {gto}
+
+    answers, _, _, _ = reconcile_mail(integration, '14 парк', sent - timedelta(seconds=1), [row], defaultdict(list))
     assert not answers
 
 
@@ -183,8 +198,9 @@ def test_incontrol_search_reads_beyond_four_pages(app_ctx):
     client.phase_at.return_value = ('выполнено', when)
     integration = Mock(enabled=True)
     integration._make_incontrol_client.return_value = client
-    answers, warning = reconcile_incontrol(integration, '14 парк', CUTOFF, [row], defaultdict(list))
+    answers, warning, matches = reconcile_incontrol(integration, '14 парк', CUTOFF, [row], defaultdict(list))
     assert warning is None
+    assert matches == {row}
     assert answers[row] == f'InControl №162601 выполнено {when:%d.%m.%Y в %H-%M}'
     client.phase_at.assert_called_once_with(162601, 1069, CUTOFF)
 
