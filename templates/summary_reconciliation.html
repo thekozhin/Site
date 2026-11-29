@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block title %}Сверка сводки{% endblock %}
+
+{% block body %}
+<div class="container my-4" style="max-width: 850px">
+    <h1 class="h3 mb-1">Сверка сводки</h1>
+    <p class="text-muted mb-4">{{ park }}</p>
+    <form id="summary-form" method="post" enctype="multipart/form-data" class="mb-4">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="summary" class="form-label">Сводка Мосгортранса (.xlsx)</label>
+        <div class="d-flex flex-wrap gap-2">
+            <input class="form-control w-auto" id="summary" name="summary" type="file"
+                   accept=".xlsx" required>
+            <button type="submit" class="btn btn-primary">Сверить</button>
+        </div>
+        <p class="form-text mb-0">Проверка на дату и время из ячейки B4. Сверяются борта выбранного парка.</p>
+    </form>
+    {% if error %}
+    <p class="alert alert-danger" role="alert">{{ error }}</p>
+    {% endif %}
+    {% if cutoff %}
+    <p class="mb-2">Сводка на {{ cutoff }} МСК · строк по парку {{ total }} · в результате {{ found }}</p>
+    {% for warning in warnings %}
+    <p class="alert alert-warning py-2" role="status">{{ warning }}</p>
+    {% endfor %}
+    {% if not found %}
+    <p class="text-muted">Подтверждённых отписок и строк только по шинам не найдено.</p>
+    {% endif %}
+    <label for="result" class="form-label">Результат сверки</label>
+    <textarea id="result" class="form-control font-monospace" rows="12" spellcheck="false">{{ result }}</textarea>
+    <p class="form-text">Текст можно отредактировать и скопировать. Поиск новых совпадений охватывает последние 7 дней до сводки. Связанные заявки InControl проверяются по истории этапов.</p>
+    {% endif %}
+</div>
+<script>
+    const summaryForm = document.getElementById('summary-form');
+    summaryForm.addEventListener('submit', () => {
+        const button = summaryForm.querySelector('button[type="submit"]');
+        button.disabled = true;
+        button.textContent = 'Сверяем…';
+    });
+</script>
+{% endblock %}

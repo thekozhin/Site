@@ -319,7 +319,7 @@ class IncontrolClient:
             self._auth_audit('refresh_rejected', response.status_code)
         self.authenticate()
 
-    def _get(self, path, params, org_id):
+    def _get(self, path, params, org_id, *, api_base=API_BASE):
         """Прочитать данные API для указанной организации, при необходимости обновив токен."""
         headers = {'X-Incontrol-Organization': str(org_id)}
         last_error = None
@@ -328,12 +328,12 @@ class IncontrolClient:
         for attempt in range(1, attempts + 1):
             try:
                 response = self.session.get(
-                    API_BASE + path, params=params, headers=headers, timeout=self._request_timeout()
+                    api_base + path, params=params, headers=headers, timeout=self._request_timeout()
                 )
                 if response.status_code == 401:
                     self._renew()
                     response = self.session.get(
-                        API_BASE + path, params=params, headers=headers, timeout=self._request_timeout()
+                        api_base + path, params=params, headers=headers, timeout=self._request_timeout()
                     )
                 if not response.ok:
                     raise IncontrolError(f'GET {path}: HTTP {response.status_code}', status_code=response.status_code)
@@ -349,6 +349,25 @@ class IncontrolClient:
                 raise IncontrolError(f'GET {path} не удался: {e}') from e
 
         raise IncontrolError(f'GET {path}: {last_error}')
+
+    def phase_at(self, task_id, org_id, cutoff):
+        """Определить этап на момент сводки по журналу переходов InControl."""
+        history_base = API_BASE.rsplit('/', 1)[0] + '/v2'
+        cutoff_epoch = MOSCOW_TZ.localize(cutoff).timestamp()
+        for page in range(1, 11):
+            history = self._get(
+                f'/tasks/{task_id}/history/', {'per_page': 100, 'page': page}, org_id, api_base=history_base,
+            )
+            for entry in history['results']:
+                timestamp = entry['timestamp']
+                phase = (entry.get('changes') or {}).get('phase')
+                if timestamp <= cutoff_epoch and isinstance(phase, dict):
+                    value = (phase.get('new') or {}).get('value')
+                    when = datetime.fromtimestamp(timestamp, MOSCOW_TZ).replace(tzinfo=None)
+                    return normalized_name(value), when
+            if not history.get('next'):
+                return None, None
+        raise IncontrolError('Не удалось дочитать историю этапов.')
 
     def fetch_open_boards(self, org_id):
         """

@@ -317,6 +317,7 @@ def _connection_error_code(error):
 class YandexMailbox:
     def __init__(self, address, password, sent_folder=None, *, oauth_token=None, logger=None):
         """Настроить адрес, режим авторизации и параметры соединений."""
+        self.address = address
         login, _, domain = address.partition('@')
         self.username = login if domain in ('yandex.ru', 'yandex.com', 'ya.ru') else address
         self.password = password
@@ -535,6 +536,67 @@ class YandexMailbox:
                 if message_id and (not inbox or board) and (not board_number or board == board_number):
                     originals.append(OriginalMail(uid[1], message_id, received_at, board, self.selected_uid_validity))
             yield originals
+
+    def _reconciliation_headers(self, folder, start, cutoff, fields, subjects=()):
+        """Прочитать заголовки за период в режиме IMAP EXAMINE."""
+        self._select(folder)
+        since = _imap_date(start.date() - timedelta(days=1))
+        if subjects:
+            uids = self._search('SINCE', since, 'SUBJECT', _quote(next(iter(subjects))))
+        else:
+            uids = self._search('UNDELETED', 'SINCE', since, 'BEFORE', _imap_date(cutoff.date() + timedelta(days=1)))
+        for flags, raw in self._fetch(
+            uids, f'UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS ({fields})]', purpose='сверка сводки',
+        ):
+            if b'\\deleted' not in {flag.lower() for flag in imaplib.ParseFlags(flags)}:
+                yield flags, BytesParser(policy=policy.default).parsebytes(raw, headersonly=True)
+
+    def reconciliation_sent(self, start, cutoff, boards, *, by_subject=False):
+        """Собрать время отправки ответов по Message-ID исходных писем."""
+        replies = {}
+        matched_boards = set()
+        for _, headers in self._reconciliation_headers(
+            self._sent_folder(), start, cutoff, 'SUBJECT DATE IN-REPLY-TO REFERENCES',
+            subjects=boards if by_subject else (),
+        ):
+            board = _subject_board(str(headers.get('Subject', '')))
+            if board not in boards:
+                continue
+            try:
+                sent = parsedate_to_datetime(str(headers.get('Date', '')))
+                if sent.tzinfo is None:
+                    continue
+                sent = sent.astimezone(MOSCOW).replace(tzinfo=None)
+            except (ValueError, OverflowError):
+                continue
+            if start <= sent <= cutoff:
+                for message_id in _reply_parent(headers):
+                    replies[message_id] = max(sent, replies.get(message_id, sent))
+                    matched_boards.add(board)
+        return replies, matched_boards
+
+    def reconciliation_incoming(self, folder, start, cutoff, boards, *, by_subject=False):
+        """Найти исходные заявки и копии собственных ответов во входящей папке."""
+        for flags, headers in self._reconciliation_headers(
+            _imap_folder(folder), start, cutoff, 'SUBJECT MESSAGE-ID FROM IN-REPLY-TO REFERENCES',
+            subjects=boards if by_subject else (),
+        ):
+            board = _subject_board(str(headers.get('Subject', '')))
+            if board not in boards:
+                continue
+            uid = re.search(rb'\bUID (\d+)', flags)
+            received = re.search(rb'\bINTERNALDATE "([^"]+)"', flags)
+            message_id = _message_id(headers)
+            if not uid or not received or not message_id:
+                continue
+            received = parsedate_to_datetime(received[1].decode('ascii')).astimezone(MOSCOW)
+            if start <= received.replace(tzinfo=None) <= cutoff:
+                sender = getattr(headers.get('From'), 'addresses', ())
+                original = OriginalMail(uid[1], message_id, received, board, self.selected_uid_validity)
+                if len(sender) == 1 and sender[0].addr_spec.casefold() == self.address.casefold():
+                    yield original, _reply_parent(headers)
+                else:
+                    yield original, set()
 
     def download(self, folder, original):
         """Загрузить исходное письмо из выбранной папки."""

@@ -100,6 +100,8 @@
                                    href="{{ url_for('evacuation') }}">Эвакуация</a></li>
                             <li><a class="dropdown-item {{ 'active' if request.endpoint == 'reports_ktg' else '' }}"
                                    href="{{ url_for('reports_ktg') }}">КТГ</a></li>
+                            <li><a class="dropdown-item {{ 'active' if request.endpoint == 'summary_reconciliation' else '' }}"
+                                   href="{{ url_for('summary_reconciliation') }}">Сверка</a></li>
                         {% endif %}
                         <li><a class="dropdown-item {{ 'active' if request.endpoint == 'to_schedule' else '' }}"
                                href="{{ url_for('to_schedule') }}">График ТО</a></li>

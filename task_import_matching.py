@@ -119,3 +119,15 @@ def match_imported_repair(candidates, imported_description):
     if len(matches) == 1:
         return matches[0]
     return None, []
+
+
+def covers_repair_defects(source, requested):
+    """Проверить, что источник подтверждает каждую неисправность из строки сводки."""
+    def defect_words(description):
+        cleaned = _SEPARATORS.split(description)
+        return [words for fragment in cleaned
+                for _, words in _items(re.sub(r'^\s*[А-Яа-яЁёA-Za-z ]+:\s*', '', fragment, count=1))]
+
+    existing = defect_words(source)
+    expected = defect_words(requested)
+    return bool(expected) and all(any(_same_defect(words, known) for known in existing) for words in expected)

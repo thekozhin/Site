@@ -6136,6 +6136,9 @@ incontrol_integration = IncontrolIntegration(application, db, Task, Car, Elcar, 
 completion_checks = incontrol_integration.checks
 incontrol_outbox = incontrol_integration.outbox
 
+from summary_reconciliation import register_summary_reconciliation
+register_summary_reconciliation(application, db, Task, (Car, Elcar), yandex_requests, incontrol_integration)
+
 
 # Планировщик запускаем только если явно разрешено.
 # На продакшене с несколькими воркерами (Passenger/gunicorn)
