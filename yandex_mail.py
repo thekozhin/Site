@@ -981,6 +981,7 @@ class MailReconciliationIndex:
 
         class Cursor(db.Model):
             __tablename__ = 'yandex_summary_cursor'
+            __table_args__ = {'mysql_charset': 'utf8mb4', 'mysql_collate': 'utf8mb4_unicode_ci'}
             key = db.Column(db.String(64), primary_key=True)
             uid_validity = db.Column(db.BigInteger, nullable=False)
             last_uid = db.Column(db.BigInteger, nullable=False)
@@ -992,6 +993,7 @@ class MailReconciliationIndex:
             __table_args__ = (
                 db.Index('ix_summary_original_scope', 'scope', 'board_number', 'received_at'),
                 db.Index('ix_summary_original_age', 'received_at'),
+                {'mysql_charset': 'utf8mb4', 'mysql_collate': 'utf8mb4_unicode_ci'},
             )
             key = db.Column(db.String(64), primary_key=True)
             scope = db.Column(db.String(64), nullable=False)
@@ -1006,6 +1008,7 @@ class MailReconciliationIndex:
             __table_args__ = (
                 db.Index('ix_summary_reply_parent', 'parent_key', 'sent_at'),
                 db.Index('ix_summary_reply_age', 'sent_at'),
+                {'mysql_charset': 'utf8mb4', 'mysql_collate': 'utf8mb4_unicode_ci'},
             )
             key = db.Column(db.String(64), primary_key=True)
             parent_key = db.Column(db.String(64), nullable=False)
@@ -1068,7 +1071,9 @@ class MailReconciliationIndex:
         if not board or not message_id or size > MAX_MESSAGE_SIZE:
             return []
         original_key = self.key(scope, message_id)
-        if self.db.session.get(self.Original, original_key) is not None:
+        existing = self.db.session.get(self.Original, original_key)
+        # При восстановлении старого индекса перечитать поля, испорченные latin1.
+        if existing is not None and '?' not in existing.ticket_number and '??' not in existing.description:
             return []
         self.db.session.remove()
         message = OriginalMail(str(uid).encode('ascii'), message_id, received, board, generation)

@@ -120,9 +120,19 @@ def test_mail_index_resumes_and_summary_uses_only_confirmed_replies(app_ctx, mon
                         SimpleNamespace(ticket_number='123456',
                                         description='Сиденье водителя, замена' if raw == b'original' else 'Течь масла'))
 
+    scope = index.key(address, 'incoming', 'INBOX')
+    parent_key = index.key(address, '<request@example.org>')
+    app_ctx.db.session.add(index.Original(
+        key=index.key(scope, '<request@example.org>'), scope=scope, parent_key=parent_key,
+        board_number='162600', ticket_number='??123456', description='??????? ????????', received_at=received,
+    ))
+    app_ctx.db.session.commit()
+
     with pytest.raises(ImapConnectionError):
         index.sync_folder(mail, address, 'INBOX', cutoff)
-    scope = index.key(address, 'incoming', 'INBOX')
+    for model in (index.Cursor, index.Original, index.Reply):
+        assert model.__table__.dialect_options['mysql']['charset'] == 'utf8mb4'
+    assert index.Original.query.one().description == 'Сиденье водителя, замена'
     cursor = app_ctx.db.session.get(index.Cursor, scope)
     assert cursor.last_uid == 4
     assert cursor.covered_until is None
