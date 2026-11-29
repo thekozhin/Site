@@ -94,3 +94,21 @@ INCONTROL_CLOSURE_PARKS='14 парк,1 парк'
 - `app.py`, `incontrol.py`, `yandex_mail.py`
 - `templates/base.html`, `templates/complete_task.html`, `templates/incontrol_pending.html`, `templates/incontrol_settings.html`
 - `static/js/incontrol-pending.js`
+
+## Почтовые данные для «Инфо → Сверка»
+
+Обновите файлы приложения и выполните
+[SQL миграции](migrations/2026-11-29-yandex-summary-index.sql) или
+команду `python -m flask --app app init-summary-mail-index`.
+Перезапустите процесс с `RUN_SCHEDULER=1`.
+Индекс использует действующие настройки `YANDEX_MAIL_ENABLED`, `YANDEX_MAIL_AUTH`
+и `YANDEX_MAIL_FOLDERS`.
+
+Задание `summary_mail_index` запускается раз в две минуты с общей блокировкой
+почтовых обходов. Первоначальная загрузка начинается за три дня до первого
+прохода. Каждый обход продолжает чтение с последнего сохранённого UID.
+При изменении UIDVALIDITY папка перечитывается за последние три дня. Индекс
+хранит номера бортов и заявок, описание неисправностей, хеши идентификаторов
+писем и время ответа. Данные хранятся до 30 дней. Содержимое писем и файлы
+вложений хранятся в почтовом ящике. Сверка сравнивает время ответов в базе
+с B4 и показывает границу загруженного периода.

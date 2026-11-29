@@ -2,10 +2,8 @@
 
 import re
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
-from time import monotonic
 from zipfile import BadZipFile, ZipFile
 
 from flask import abort, render_template, request, session
@@ -17,7 +15,7 @@ from incontrol import (
     ALLOWED_WORK_NAMES, IncontrolError, board_of, format_child_description, linked_task_ids, park_to_org,
 )
 from task_import_matching import covers_repair_defects
-from yandex_mail import MOSCOW, InvalidRequest, MailError, ReplyPassExpired, read_repair_message
+from yandex_mail import MOSCOW
 
 
 MAX_UPLOAD = 4 * 1024 * 1024
@@ -86,14 +84,11 @@ def database_evidence(db, task_model, mail_model, run_model, park, boards, cutof
         return query.filter(tasks.park == park, tasks.board_number.in_(boards), tasks.created_at <= cutoff)
 
     history = defaultdict(list)
-    locally_completed = defaultdict(list)
     for board, description, completed_at, status in relevant(
         db.session.query(tasks.board_number, tasks.description, tasks.completed_at, tasks.status)
     ):
         if status != 'completed' or not completed_at or completed_at > cutoff:
             history[board].append(description)
-        else:
-            locally_completed[board].append((description, completed_at))
 
     mail = defaultdict(list)
     cutoff_utc = cutoff.replace(tzinfo=MOSCOW).astimezone(timezone.utc).replace(tzinfo=None)
@@ -118,87 +113,24 @@ def database_evidence(db, task_model, mail_model, run_model, park, boards, cutof
     ):
         remote[board].append((description, remote_id or run_id, created_at))
     db.session.remove()
-    return history, mail, remote, locally_completed
+    return history, mail, remote
 
 
-def reconcile_mail(integration, park, cutoff, pending, indexed, locally_completed):
-    """Сверить письма с новейшей подходящей заявкой и датой ответа."""
-    folder = integration.folders().get(park)
-    if not folder or not integration.enabled():
-        return {}, 'Почта для выбранного парка отключена.'
-    evidence = {}
+def reconcile_mail(integration, park, cutoff, pending, indexed):
+    """Сверить заявки и ответы из базы по последнему подходящему письму."""
+    rows, synced_until, warning = integration.summary_index.read(park, {row[0] for row in pending}, cutoff)
+    originals = defaultdict(list)
+    for board, description, received, sent in rows:
+        originals[board].append((received, description, sent))
+
+    answers = {}
     for board, defects in pending:
-        matches = [(received, sent) for received, description, sent in indexed[board]
+        matches = [(received, sent) for received, description, sent in (*indexed[board], *originals[board])
                    if covers_repair_defects(description, defects)]
-        if matches:
-            evidence[board, defects] = max(matches)
-    warning = None
-    try:
-        address, auth = integration._auth_settings()
-        with integration._mailbox(address, auth) as mail:
-            mail.reply_deadline = monotonic() + 40
-            recent = cutoff - timedelta(days=2)
-            priority = list(dict.fromkeys(
-                row[0] for row in pending if any(
-                    completed_at >= recent and covers_repair_defects(description, row[1])
-                    for description, completed_at in locally_completed[row[0]]
-                )
-            ))[:3]
-            passes = [(recent, cutoff, {board}) for board in priority]
-            passes.extend(((recent, cutoff, None), (cutoff - timedelta(days=HISTORY_DAYS), recent, None)))
-            for start, end, targeted in passes:
-                boards = {board for board, _ in pending}
-                if not boards:
-                    break
-                if targeted is not None:
-                    boards &= targeted
-                    if not boards:
-                        continue
-                originals = defaultdict(list)
-                replies = {}
-                for message, parents in mail.reconciliation_incoming(folder, start, end, boards, by_subject=targeted is not None):
-                    received = message.received_at.replace(tzinfo=None)
-                    if parents:
-                        for parent in parents:
-                            replies[parent] = max(received, replies.get(parent, received))
-                    else:
-                        originals[message.board_number].append(message)
-                matched = {}
-                parsed = {}
-                for row in pending:
-                    board, defects = row
-                    for message in sorted(originals[board], key=lambda item: item.received_at, reverse=True):
-                        received = message.received_at.replace(tzinfo=None)
-                        if row in evidence and received <= evidence[row][0]:
-                            break
-                        if message.uid not in parsed:
-                            try:
-                                parsed[message.uid] = read_repair_message(mail.download(folder, message), message).description
-                            except InvalidRequest:
-                                parsed[message.uid] = ''
-                        if covers_repair_defects(parsed[message.uid], defects):
-                            matched[row] = message
-                            sent = replies.get(message.message_id)
-                            if sent and sent >= received:
-                                evidence[row] = received, sent
-                            else:
-                                evidence.pop(row, None)
-                            break
-                needs_sent = {row: message for row, message in matched.items() if row not in evidence}
-                if needs_sent:
-                    sent_replies, _ = mail.reconciliation_sent(
-                        start, cutoff, {row[0] for row in needs_sent}, by_subject=targeted is not None,
-                    )
-                    for row, message in needs_sent.items():
-                        received = message.received_at.replace(tzinfo=None)
-                        sent = sent_replies.get(message.message_id)
-                        if sent and sent >= received:
-                            evidence[row] = received, sent
-                pending = [row for row in pending if row not in matched]
-    except (MailError, ReplyPassExpired, OSError) as exc:
-        integration.app.logger.info('summary-reconciliation mail: %s', str(exc) if isinstance(exc, MailError) else type(exc).__name__)
-        warning = 'Яндекс Почта проверена частично. В результате только подтверждённые ответы.'
-    return {row: f'отписан в почте {stamp(sent)}' for row, (_, sent) in evidence.items()}, warning
+        newest = max(matches, key=lambda item: (item[0], item[1] is not None), default=None)
+        if newest and newest[1]:
+            answers[board, defects] = f'отписан в почте {stamp(newest[1])}'
+    return answers, synced_until, warning
 
 
 def reconcile_incontrol(integration, park, cutoff, pending, candidates):
@@ -291,18 +223,18 @@ def register_summary_reconciliation(app, db, task_model, fleet_models, mail, inc
                 model.location == park, model.bort.in_(boards),
             ))
         scoped = [(board, non_tire_defects(description)) for board, description in rows if board in allowed]
-        history, indexed, candidates, locally_completed = database_evidence(
+        history, indexed, candidates = database_evidence(
             db, task_model, mail.model, incontrol.rejections.model, park, allowed, cutoff,
         )
         pending = list(dict.fromkeys(row for row in scoped if row[1] and not any(
             covers_repair_defects(description, row[1]) for description in history[row[0]]
         )))
         repair_rows = list(dict.fromkeys(row for row in scoped if row[1]))
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            remote_result = pool.submit(reconcile_incontrol, incontrol, park, cutoff, repair_rows, candidates)
-            mail_result = pool.submit(reconcile_mail, mail, park, cutoff, pending, indexed, locally_completed) if pending else None
-            mail_answers, mail_warning = mail_result.result() if mail_result else ({}, None)
-            remote_answers, remote_warning = remote_result.result()
+        mail_answers, synced_until, mail_warning = (
+            reconcile_mail(mail, park, cutoff, pending, indexed) if pending else ({}, None, None)
+        )
+        db.session.remove()
+        remote_answers, remote_warning = reconcile_incontrol(incontrol, park, cutoff, repair_rows, candidates)
         output = []
         for row in scoped:
             board, defects = row
@@ -315,5 +247,5 @@ def register_summary_reconciliation(app, db, task_model, fleet_models, mail, inc
         return render_template(
             'summary_reconciliation.html', park=park, cutoff=cutoff.strftime('%d.%m.%Y %H:%M:%S'),
             result='\n'.join(output), warnings=[warning for warning in (mail_warning, remote_warning) if warning],
-            total=len(scoped), found=len(output),
+            total=len(scoped), found=len(output), mail_synced_until=stamp(synced_until) if synced_until else None,
         )

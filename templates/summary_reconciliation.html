@@ -21,6 +21,9 @@
     {% endif %}
     {% if cutoff %}
     <p class="mb-2">Сводка на {{ cutoff }} МСК · строк по парку {{ total }} · в результате {{ found }}</p>
+    {% if mail_synced_until %}
+    <p class="text-muted mb-2">Почта проверена по {{ mail_synced_until }} МСК</p>
+    {% endif %}
     {% for warning in warnings %}
     <p class="alert alert-warning py-2" role="status">{{ warning }}</p>
     {% endfor %}
@@ -29,7 +32,7 @@
     {% endif %}
     <label for="result" class="form-label">Результат сверки</label>
     <textarea id="result" class="form-control font-monospace" rows="12" spellcheck="false">{{ result }}</textarea>
-    <p class="form-text">Текст можно отредактировать и скопировать. Поиск новых совпадений охватывает последние 7 дней до сводки. Связанные заявки InControl проверяются по истории этапов.</p>
+    <p class="form-text">Текст можно отредактировать и скопировать. Почта проверяется по данным фоновой загрузки. Новые совпадения в InControl ищутся за последние 7 дней до сводки, связанные заявки проверяются по истории этапов.</p>
     {% endif %}
 </div>
 <script>

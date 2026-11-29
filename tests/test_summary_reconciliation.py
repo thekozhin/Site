@@ -64,7 +64,7 @@ def test_summary_upload_scopes_rows_to_selected_park(app_ctx, monkeypatch):
     ])
     mod.db.session.commit()
     mail = Mock(return_value=({('162600', 'Кузов: Сиденье водителя - замена'):
-                              'отписан в почте 28.11.2026 в 05-11'}, None))
+                              'отписан в почте 28.11.2026 в 05-11'}, None, None))
     monkeypatch.setattr('summary_reconciliation.reconcile_mail', mail)
     monkeypatch.setattr('summary_reconciliation.reconcile_incontrol', Mock(return_value=({}, None)))
     client = mod.application.test_client()
@@ -81,27 +81,65 @@ def test_summary_upload_scopes_rows_to_selected_park(app_ctx, monkeypatch):
     assert mail.call_args.args[3] == [('162600', 'Кузов: Сиденье водителя - замена')]
 
 
-def test_mail_reconciliation_counts_own_reply_in_inbox(monkeypatch):
+def test_mail_index_resumes_and_summary_uses_only_confirmed_replies(app_ctx, monkeypatch):
     from collections import defaultdict
+    from email.message import EmailMessage
     from types import SimpleNamespace
-    from summary_reconciliation import reconcile_mail
-    from yandex_mail import MOSCOW, OriginalMail
 
-    original_time = (CUTOFF - timedelta(hours=15)).replace(tzinfo=MOSCOW)
-    reply_time = original_time + timedelta(hours=2)
-    original = OriginalMail(b'3', '<request@example.org>', original_time, '162600')
-    reply = OriginalMail(b'4', '<reply@example.org>', reply_time, '162600')
-    mailbox = Mock()
-    mailbox.reconciliation_incoming.return_value = [(original, set()), (reply, {original.message_id})]
-    integration = Mock()
-    integration.folders.return_value = {'14 парк': 'INBOX'}
-    integration._auth_settings.return_value = ('sender@example.org', 'mock')
-    from contextlib import nullcontext
-    integration._mailbox.return_value = nullcontext(mailbox)
-    monkeypatch.setattr('summary_reconciliation.read_repair_message',
-                        lambda *args: SimpleNamespace(description='Сиденье водителя, замена'))
+    import pytest
+
+    from summary_reconciliation import reconcile_mail
+    from yandex_mail import MOSCOW, ImapConnectionError
+
+    integration = app_ctx.yandex_requests
+    monkeypatch.setenv('YANDEX_MAIL_ENABLED', '1')
+    monkeypatch.setenv('YANDEX_MAIL_ADDRESS', 'sender@example.org')
+    index = integration.summary_index
+    address = integration.address()
+    cutoff = datetime.now(MOSCOW).replace(tzinfo=None, microsecond=0) - timedelta(minutes=5)
+    received = cutoff - timedelta(hours=1)
+    sent = cutoff - timedelta(minutes=15)
+
+    def headers(message_id, *, parent=None):
+        message = EmailMessage()
+        message['Subject'] = '162600'
+        message['Message-ID'] = message_id
+        message['From'] = address if parent else 'office@example.org'
+        if parent:
+            message['In-Reply-To'] = parent
+        return message
+
+    mail = Mock(selected_uid_validity=71)
+    raw = {3: (3, received.replace(tzinfo=MOSCOW), 100, headers('<request@example.org>')),
+           4: (4, sent.replace(tzinfo=MOSCOW), 100, headers('<reply@example.org>', parent='<request@example.org>')),
+           5: (5, cutoff.replace(tzinfo=MOSCOW), 100, headers('<other@example.org>'))}
+    mail.reconciliation_uids.side_effect = [[3, 4, 5], [5]]
+    mail.reconciliation_headers.side_effect = lambda uids: [raw[uid] for uid in uids]
+    mail.download.side_effect = [b'original', ImapConnectionError('BYE'), b'other']
+    monkeypatch.setattr('yandex_mail.read_repair_message', lambda raw, _:
+                        SimpleNamespace(ticket_number='123456',
+                                        description='Сиденье водителя, замена' if raw == b'original' else 'Течь масла'))
+
+    with pytest.raises(ImapConnectionError):
+        index.sync_folder(mail, address, 'INBOX', cutoff)
+    scope = index.key(address, 'incoming', 'INBOX')
+    cursor = app_ctx.db.session.get(index.Cursor, scope)
+    assert cursor.last_uid == 4
+    assert cursor.covered_until is None
+    assert index.Reply.query.count() == 1
+    assert index.Original.query.count() == 1
+
+    now = cutoff + timedelta(minutes=6)
+    assert index.sync_folder(mail, address, 'INBOX', now)
+    assert mail.reconciliation_uids.call_args.args[-1] == 4
+    index._checkpoint(index.sent_scope(address), 72, cutoff - timedelta(days=3), 1, now)
+    assert index.Original.query.count() == 2
+
+    monkeypatch.setattr(integration, '_mailbox', Mock(side_effect=AssertionError('Сводка не читает IMAP')))
     row = ('162600', 'Кузов: Сиденье водителя - замена')
-    answers, warning = reconcile_mail(integration, '14 парк', CUTOFF, [row], defaultdict(list), defaultdict(list))
+    answers, synced_until, warning = reconcile_mail(integration, '14 парк', cutoff, [row], defaultdict(list))
+    assert synced_until == now
     assert warning is None
-    assert answers == {row: 'отписан в почте 28.11.2025 в 17-29'}
-    mailbox.reconciliation_sent.assert_not_called()
+    assert answers == {row: f"отписан в почте {sent:%d.%m.%Y в %H-%M}"}
+    answers, _, _ = reconcile_mail(integration, '14 парк', sent - timedelta(seconds=1), [row], defaultdict(list))
+    assert not answers

@@ -317,7 +317,6 @@ def _connection_error_code(error):
 class YandexMailbox:
     def __init__(self, address, password, sent_folder=None, *, oauth_token=None, logger=None):
         """Настроить адрес, режим авторизации и параметры соединений."""
-        self.address = address
         login, _, domain = address.partition('@')
         self.username = login if domain in ('yandex.ru', 'yandex.com', 'ya.ru') else address
         self.password = password
@@ -537,66 +536,39 @@ class YandexMailbox:
                     originals.append(OriginalMail(uid[1], message_id, received_at, board, self.selected_uid_validity))
             yield originals
 
-    def _reconciliation_headers(self, folder, start, cutoff, fields, subjects=()):
-        """Прочитать заголовки за период в режиме IMAP EXAMINE."""
-        self._select(folder)
-        since = _imap_date(start.date() - timedelta(days=1))
-        if subjects:
-            uids = self._search('SINCE', since, 'SUBJECT', _quote(next(iter(subjects))))
-        else:
-            uids = self._search('UNDELETED', 'SINCE', since, 'BEFORE', _imap_date(cutoff.date() + timedelta(days=1)))
+    def reconciliation_uids(self, wire_folder, since, last_uid):
+        """Снять список новых UID и получить поколение папки."""
+        self._select(wire_folder)
+        if not self.selected_uid_validity:
+            raise MailError('IMAP не сообщил UIDVALIDITY папки.')
+        criteria = ('UID', f'{last_uid + 1}:*') if last_uid else (
+            'SINCE', _imap_date(since.date() - timedelta(days=1)),
+        )
+        uids = sorted({int(value) for value in self._search(*criteria) if value.isdigit() and int(value) > last_uid})
+        return uids
+
+    def reconciliation_headers(self, uids):
+        """Прочитать заголовки без изменения статуса письма."""
+        fields = 'MESSAGE-ID SUBJECT FROM DATE IN-REPLY-TO REFERENCES'
         for flags, raw in self._fetch(
-            uids, f'UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS ({fields})]', purpose='сверка сводки',
+            [str(uid).encode('ascii') for uid in uids],
+            f'UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS ({fields})]',
+            purpose='индекс для сверки сводки',
         ):
-            if b'\\deleted' not in {flag.lower() for flag in imaplib.ParseFlags(flags)}:
-                yield flags, BytesParser(policy=policy.default).parsebytes(raw, headersonly=True)
-
-    def reconciliation_sent(self, start, cutoff, boards, *, by_subject=False):
-        """Собрать время отправки ответов по Message-ID исходных писем."""
-        replies = {}
-        matched_boards = set()
-        for _, headers in self._reconciliation_headers(
-            self._sent_folder(), start, cutoff, 'SUBJECT DATE IN-REPLY-TO REFERENCES',
-            subjects=boards if by_subject else (),
-        ):
-            board = _subject_board(str(headers.get('Subject', '')))
-            if board not in boards:
-                continue
-            try:
-                sent = parsedate_to_datetime(str(headers.get('Date', '')))
-                if sent.tzinfo is None:
-                    continue
-                sent = sent.astimezone(MOSCOW).replace(tzinfo=None)
-            except (ValueError, OverflowError):
-                continue
-            if start <= sent <= cutoff:
-                for message_id in _reply_parent(headers):
-                    replies[message_id] = max(sent, replies.get(message_id, sent))
-                    matched_boards.add(board)
-        return replies, matched_boards
-
-    def reconciliation_incoming(self, folder, start, cutoff, boards, *, by_subject=False):
-        """Найти исходные заявки и копии собственных ответов во входящей папке."""
-        for flags, headers in self._reconciliation_headers(
-            _imap_folder(folder), start, cutoff, 'SUBJECT MESSAGE-ID FROM IN-REPLY-TO REFERENCES',
-            subjects=boards if by_subject else (),
-        ):
-            board = _subject_board(str(headers.get('Subject', '')))
-            if board not in boards:
-                continue
             uid = re.search(rb'\bUID (\d+)', flags)
             received = re.search(rb'\bINTERNALDATE "([^"]+)"', flags)
-            message_id = _message_id(headers)
-            if not uid or not received or not message_id:
+            size = re.search(rb'\bRFC822\.SIZE (\d+)', flags)
+            if not uid or not received or not size:
+                raise MailError('IMAP вернул неполные данные заголовка письма.')
+            if b'\\deleted' in {flag.lower() for flag in imaplib.ParseFlags(flags)}:
                 continue
-            received = parsedate_to_datetime(received[1].decode('ascii')).astimezone(MOSCOW)
-            if start <= received.replace(tzinfo=None) <= cutoff:
-                sender = getattr(headers.get('From'), 'addresses', ())
-                original = OriginalMail(uid[1], message_id, received, board, self.selected_uid_validity)
-                if len(sender) == 1 and sender[0].addr_spec.casefold() == self.address.casefold():
-                    yield original, _reply_parent(headers)
-                else:
-                    yield original, set()
+            try:
+                received_at = parsedate_to_datetime(received[1].decode('ascii')).astimezone(MOSCOW)
+            except (ValueError, OverflowError) as exc:
+                raise MailError('IMAP вернул некорректную дату письма.') from exc
+            headers = BytesParser(policy=policy.default).parsebytes(raw, headersonly=True)
+            yield int(uid[1]), received_at, int(size[1]), headers
+
 
     def download(self, folder, original):
         """Загрузить исходное письмо из выбранной папки."""
@@ -995,6 +967,217 @@ def _error_summary(exc):
     return error
 
 
+class MailReconciliationIndex:
+    """Хранит реквизиты заявок, факты ответов и позицию чтения каждой папки."""
+
+    BOOTSTRAP_DAYS = 3
+    RETENTION_DAYS = 30
+    UID_LIMIT = 80
+    HEADER_BATCH = 16
+    FOLDER_SECONDS = 22
+
+    def __init__(self, integration, db):
+        self.integration, self.db = integration, db
+
+        class Cursor(db.Model):
+            __tablename__ = 'yandex_summary_cursor'
+            key = db.Column(db.String(64), primary_key=True)
+            uid_validity = db.Column(db.BigInteger, nullable=False)
+            last_uid = db.Column(db.BigInteger, nullable=False)
+            covered_from = db.Column(db.DateTime, nullable=False)
+            covered_until = db.Column(db.DateTime)
+
+        class Original(db.Model):
+            __tablename__ = 'yandex_summary_original'
+            __table_args__ = (
+                db.Index('ix_summary_original_scope', 'scope', 'board_number', 'received_at'),
+                db.Index('ix_summary_original_age', 'received_at'),
+            )
+            key = db.Column(db.String(64), primary_key=True)
+            scope = db.Column(db.String(64), nullable=False)
+            parent_key = db.Column(db.String(64), nullable=False)
+            board_number = db.Column(db.String(20), nullable=False)
+            ticket_number = db.Column(db.String(40), nullable=False)
+            description = db.Column(db.Text, nullable=False)
+            received_at = db.Column(db.DateTime, nullable=False)
+
+        class Reply(db.Model):
+            __tablename__ = 'yandex_summary_reply'
+            __table_args__ = (
+                db.Index('ix_summary_reply_parent', 'parent_key', 'sent_at'),
+                db.Index('ix_summary_reply_age', 'sent_at'),
+            )
+            key = db.Column(db.String(64), primary_key=True)
+            parent_key = db.Column(db.String(64), nullable=False)
+            sent_at = db.Column(db.DateTime, nullable=False)
+
+        self.Cursor, self.Original, self.Reply = Cursor, Original, Reply
+
+    @staticmethod
+    def key(*parts):
+        """Получить устойчивый ключ для письма или папки в конкретном ящике."""
+        return hashlib.sha256('\0'.join(parts).encode()).hexdigest()
+
+    def sent_scope(self, address):
+        """Отделить прогресс разных настроенных папок отправленных."""
+        return self.key(address, 'sent', os.getenv('YANDEX_MAIL_SENT_FOLDER', ''))
+
+    def create_tables(self):
+        """Создать таблицы индекса отдельной командой Flask."""
+        for model in (self.Cursor, self.Original, self.Reply):
+            model.__table__.create(bind=self.db.engine, checkfirst=True)
+
+    def _checkpoint(self, scope, generation, first, uid, covered_until=None):
+        """Зафиксировать позицию только вместе с уже записанными реквизитами."""
+        row = self.db.session.get(self.Cursor, scope)
+        if row is None:
+            row = self.Cursor(key=scope)
+            self.db.session.add(row)
+        elif row.uid_validity == generation and covered_until is None:
+            covered_until = row.covered_until
+        row.uid_validity = generation
+        row.last_uid = uid
+        row.covered_from = first
+        row.covered_until = covered_until
+        self.db.session.commit()
+        self.db.session.remove()
+
+    def _index_message(self, mail, address, folder, scope, generation, uid, received, size, headers):
+        """Записать исходную заявку либо подтверждённое исходящее письмо."""
+        parents = _reply_parent(headers)
+        sender = getattr(headers.get('From'), 'addresses', ())
+        message_id = _message_id(headers)
+        from_mailbox = len(sender) == 1 and sender[0].addr_spec.casefold() == address.casefold()
+        if folder is None or from_mailbox:
+            if not parents:
+                return []
+            sent = received
+            try:
+                date_header = parsedate_to_datetime(str(headers.get('Date', '')))
+                if date_header.tzinfo is not None:
+                    sent = date_header.astimezone(MOSCOW)
+            except (ValueError, OverflowError):
+                pass
+            sent = sent.replace(tzinfo=None)
+            return [self.Reply(
+                key=self.key(address, parent, message_id or sent.isoformat()),
+                parent_key=self.key(address, parent), sent_at=sent,
+            ) for parent in sorted(parents)]
+
+        board = _subject_board(str(headers.get('Subject', '')))
+        if not board or not message_id or size > MAX_MESSAGE_SIZE:
+            return []
+        original_key = self.key(scope, message_id)
+        if self.db.session.get(self.Original, original_key) is not None:
+            return []
+        self.db.session.remove()
+        message = OriginalMail(str(uid).encode('ascii'), message_id, received, board, generation)
+        try:
+            ticket = read_repair_message(mail.download(folder, message), message)
+        except InvalidRequest:
+            return []
+        return [self.Original(key=original_key, scope=scope, parent_key=self.key(address, message_id),
+                              board_number=board, ticket_number=ticket.ticket_number,
+                              description=ticket.description, received_at=received.replace(tzinfo=None))]
+
+    def sync_folder(self, mail, address, folder, now):
+        """Продолжить ограниченный обход папки после последнего сохранённого UID."""
+        scope = self.sent_scope(address) if folder is None else self.key(address, 'incoming', folder)
+        wire_folder = mail._sent_folder() if folder is None else _imap_folder(folder)
+        mail._select(wire_folder)
+        generation = mail.selected_uid_validity
+        if not generation:
+            raise MailError('IMAP не сообщил UIDVALIDITY папки.')
+        cursor = self.db.session.get(self.Cursor, scope)
+        if cursor is not None and cursor.uid_validity == generation:
+            first, last = cursor.covered_from, cursor.last_uid
+        else:
+            first, last = now - timedelta(days=self.BOOTSTRAP_DAYS), 0
+        self.db.session.remove()
+        # После сбоя сохраняется и граница первоначальной загрузки.
+        self._checkpoint(scope, generation, first, last)
+        uids = mail.reconciliation_uids(wire_folder, first, last)
+        limit = uids[:self.UID_LIMIT]
+        for offset in range(0, len(limit), self.HEADER_BATCH):
+            batch = limit[offset:offset + self.HEADER_BATCH]
+            headers = {item[0]: item[1:] for item in mail.reconciliation_headers(batch)}
+            for uid in batch:
+                item = headers.get(uid)
+                if item is None or item[0].replace(tzinfo=None) < first:
+                    continue
+                records = self._index_message(mail, address, folder, scope, generation, uid, *item)
+                if records:
+                    for record in records:
+                        self.db.session.merge(record)
+                    self._checkpoint(scope, generation, first, uid)
+            self._checkpoint(scope, generation, first, batch[-1])
+        covered = len(uids) == len(limit)
+        if covered:
+            self._checkpoint(scope, generation, first, limit[-1] if limit else last, now)
+        return covered
+
+    def run(self):
+        """Синхронизировать папки независимо, сохраняя прогресс при сбое одной из них."""
+        if not self.integration.enabled():
+            return {'status': 'disabled'}
+        address, auth = self.integration._auth_settings()
+        now = datetime.now(MOSCOW).replace(tzinfo=None)
+        retention = now - timedelta(days=self.RETENTION_DAYS)
+        for model, column in ((self.Original, self.Original.received_at), (self.Reply, self.Reply.sent_at)):
+            model.query.filter(column < retention).delete(synchronize_session=False)
+        self.db.session.commit()
+        self.db.session.remove()
+        complete = True
+        for folder in (None, *self.integration.folders().values()):
+            try:
+                with self.integration._mailbox(address, auth) as mail:
+                    mail.reply_deadline = monotonic() + self.FOLDER_SECONDS
+                    complete = self.sync_folder(mail, address, folder, now) and complete
+            except (MailError, ReplyPassExpired, OSError) as exc:
+                complete = False
+                self.db.session.rollback()
+                self.integration.app.logger.warning(
+                    'summary-mail-index: папка=%s, %s', folder or 'отправленные',
+                    str(exc) if isinstance(exc, MailError) else type(exc).__name__,
+                )
+            finally:
+                self.db.session.remove()
+        return {'status': 'ok' if complete else 'partial'}
+
+    def read(self, park, boards, cutoff):
+        """Прочитать исходные заявки, ответы до B4 и границы загруженной истории."""
+        if not self.integration.enabled():
+            return [], None, 'Почта для выбранного парка отключена.'
+        try:
+            folder = self.integration.folders().get(park)
+            if not folder:
+                return [], None, 'Почта для выбранного парка отключена.'
+            address = self.integration.address()
+            scope = self.key(address, 'incoming', folder)
+            sent_scope = self.sent_scope(address)
+            original, reply = self.Original, self.Reply
+            rows = self.db.session.query(
+                original.board_number, original.description, original.received_at, func.max(reply.sent_at),
+            ).outerjoin(reply, (reply.parent_key == original.parent_key)
+                        & (reply.sent_at >= original.received_at) & (reply.sent_at <= cutoff)).filter(
+                original.scope == scope, original.board_number.in_(boards),
+                original.received_at <= cutoff,
+            ).group_by(original.key, original.board_number, original.description, original.received_at).all()
+            cursors = self.Cursor.query.filter(self.Cursor.key.in_((scope, sent_scope))).all()
+            if len(cursors) != 2 or any(row.covered_until is None for row in cursors):
+                return rows, None, 'Почтовая история ещё загружается. В результате только найденные ответы.'
+            through = min(row.covered_until for row in cursors)
+            floor = datetime.now(MOSCOW).replace(tzinfo=None) - timedelta(days=self.RETENTION_DAYS)
+            since = max(floor, *(row.covered_from for row in cursors))
+            warning = None
+            if not since <= cutoff <= through:
+                warning = 'Почта загружена не за весь период сводки. В результате только найденные ответы.'
+            return rows, through, warning
+        except (SQLAlchemyError, MailError):
+            self.db.session.rollback()
+            return [], None, 'Почтовый индекс недоступен. Проверьте таблицы и настройки синхронизации.'
+
+
 class YandexRequests:
     def __init__(self, app, db, Task, Car, Elcar):
         """Подключить модель, пул отправки, команды Flask и функцию для шаблонов."""
@@ -1044,6 +1227,7 @@ class YandexRequests:
 
 
         self.model = MailRequest
+        self.summary_index = MailReconciliationIndex(self, db)
         self._register_commands()
         app.add_template_global(self.link_for, 'yandex_request_for')
 
@@ -1082,6 +1266,12 @@ class YandexRequests:
                 'yandex_mail_sync',
                 lambda: run_locked_job('yandex_mail_sync', self.run_cycle, 'yandex_mail'),
                 CronTrigger(minute=minute, timezone=MOSCOW),
+            )
+
+            add_job(
+                'summary_mail_index',
+                lambda: run_locked_job('summary_mail_index', self.summary_index.run, 'yandex_mail'),
+                CronTrigger(minute='*/2', second=30, timezone=MOSCOW),
             )
 
     @staticmethod
@@ -1864,6 +2054,12 @@ class YandexRequests:
             except MailError as exc:
                 raise click.ClickException(str(exc)) from None
             click.echo('Вход по IMAP проверен. Токены сохранены. Для синхронизации используйте YANDEX_MAIL_AUTH=oauth.')
+
+        @self.app.cli.command('init-summary-mail-index')
+        def init_summary_index():
+            """Создать таблицы для локальной сверки почты."""
+            self.summary_index.create_tables()
+            click.echo('Почтовый индекс для сверки готов.')
 
         @self.app.cli.command('init-yandex-mail')
         def init_table():
