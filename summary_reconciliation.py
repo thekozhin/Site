@@ -108,11 +108,16 @@ def database_evidence(db, task_model, mail_model, run_model, park, boards, cutof
             mail[board].append((received, description, sent))
 
     remote = defaultdict(list)
-    for board, description, created_at, remote_id, run_id in relevant(db.session.query(
-        tasks.board_number, tasks.description, tasks.created_at, tasks.incontrol_task_id, run_model.remote_id,
-    ).outerjoin(run_model, (run_model.task_id == tasks.id) & (run_model.state == 'consumed'))).filter(
+    for board, description, created_at, remote_id, run_id, status, completed_at, completed_work in relevant(
+        db.session.query(
+            tasks.board_number, tasks.description, tasks.created_at, tasks.incontrol_task_id, run_model.remote_id,
+            tasks.status, tasks.completed_at, tasks.completed_work,
+        ).outerjoin(run_model, (run_model.task_id == tasks.id) & (run_model.state == 'consumed'))
+    ).filter(
         tasks.incontrol_task_id.is_not(None) | run_model.remote_id.is_not(None),
     ):
+        if status == 'completed' and completed_at and completed_at <= cutoff and completed_work:
+            description = f'{description}\n{completed_work}'
         remote[board].append((description, remote_id or run_id, created_at))
     db.session.remove()
     return history, mail, remote

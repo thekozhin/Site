@@ -121,6 +121,27 @@ def match_imported_repair(candidates, imported_description):
     return None, []
 
 
+def _same_summary_defect(expected, known):
+    """Сопоставить неисправность сводки, сохраняя указанные место и сторону."""
+    if _same_defect(expected, known):
+        return True
+
+    # «Выностного» встречается в сводке, в работах то же слово
+    # обычно записано как «выносного». Сравниваем выносные габариты
+    # только при совпадении всех указанных в сводке позиций.
+    for words in (expected, known):
+        if not any(word.startswith('габарит') for word in words):
+            return False
+        if not any(word.startswith(('выносн', 'выностн')) for word in words):
+            return False
+    if _conflicting_positions(expected, known):
+        return False
+    return all(
+        not any(word.startswith(prefix) for word in expected) or any(word.startswith(prefix) for word in known)
+        for prefix in ('лев', 'прав', 'передн', 'задн')
+    )
+
+
 def covers_repair_defects(source, requested):
     """Проверить, что источник подтверждает каждую неисправность из строки сводки."""
     def defect_words(description):
@@ -130,4 +151,4 @@ def covers_repair_defects(source, requested):
 
     existing = defect_words(source)
     expected = defect_words(requested)
-    return bool(expected) and all(any(_same_defect(words, known) for known in existing) for words in expected)
+    return bool(expected) and all(any(_same_summary_defect(words, known) for known in existing) for words in expected)

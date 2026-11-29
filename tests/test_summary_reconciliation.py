@@ -198,3 +198,26 @@ def test_covers_defects_when_summary_category_contains_a_comma():
     )
     assert covers_repair_defects(source, expected)
     assert not covers_repair_defects(source, expected + '; Кузов: Замок технологического люка')
+
+
+def test_incontrol_summary_matches_specific_lamp_using_completed_work(app_ctx):
+    from summary_reconciliation import database_evidence
+
+    mod = app_ctx
+    mod.db.session.add(mod.Task(
+        board_number='164066', park='14 парк', status='completed',
+        created_at=CUTOFF - timedelta(hours=2), completed_at=CUTOFF - timedelta(hours=1),
+        incontrol_task_id=101, description='Освещение и световая сигнализация. Габариты',
+        completed_work='замена заднего правого выносного габарита, готов',
+    ))
+    mod.db.session.commit()
+    _, _, candidates = database_evidence(
+        mod.db, mod.Task, mod.yandex_requests.model, mod.incontrol_integration.rejections.model,
+        '14 парк', {'164066'}, CUTOFF,
+    )
+    source, remote_id, _ = candidates['164066'][0]
+    expected = 'Освещение и световая сигнализация: Габариты - замена выностного габарита по правому борту'
+    assert remote_id == 101
+    assert covers_repair_defects(source, expected)
+    assert not covers_repair_defects(source, expected.replace('правому', 'левому'))
+    assert not covers_repair_defects(source, 'ГТО: Не прошла ГТО')
