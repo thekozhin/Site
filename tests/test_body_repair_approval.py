@@ -240,6 +240,8 @@ def test_reopen_is_sent_to_google_before_accepting_old_ready_status(body_page, m
     body._sync_one_sheet(object(), body.SHEET_CONFIGS[0], worksheet)
     mod.db.session.expire_all()
     assert mod.db.session.get(body.BodyRepair, ids[3]).is_completed is True
+    assert row[13] == 'Готов'
+    assert {'range': 'N2', 'values': [['Готов']]} in worksheet.updates
 
 
 def test_failed_google_write_keeps_reopened_record_in_work(body_page, monkeypatch):

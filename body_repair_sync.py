@@ -332,7 +332,7 @@ def register_body_repair_routes(application):
         repair.is_completed = False
         repair.completed_at = None
         repair.repair_status = 'in_work'
-        # Локальный возврат имеет приоритет над прежним «Готово» в Google
+        # Локальный возврат имеет приоритет над прежним статусом готовности в Google
         # до успешной отправки обновлённого статуса при синхронизации.
         repair.reopen_pending = bool(repair.source_link and repair.park in {'14 парк', '1 парк', 'Красная Пахра'})
         db.session.commit()
@@ -717,7 +717,7 @@ def _sync_one_sheet(spreadsheet, config, worksheet, park=PARK_NAME):
                 updates.append({'range': rowcol_to_a1(row_number, work_order_col + 1), 'values': [[work_order]]})
 
         if repair.is_completed:
-            outbound_status = 'Готово'
+            outbound_status = 'Готов'
         elif repair.reopen_pending:
             outbound_status = STATUS_TO_SHEET.get(repair.repair_status, 'В работе')
             reopened_records.append(repair)
