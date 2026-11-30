@@ -91,9 +91,9 @@ def test_summary_upload_scopes_rows_to_selected_park(app_ctx, monkeypatch):
     assert '162604 - шины' in html
     assert '162613' not in html
     assert '162611' not in html
-    assert '162849' not in html
+    assert '162849 - мойка' in html
     assert '162842' not in html
-    assert 'НЕФАЗ - 3 · На корректировку - 2' in html
+    assert 'НЕФАЗ - 4 · На корректировку - 3' in html
     assert mail.call_args.args[3] == [('162600', 'Кузов: Сиденье водителя - замена')]
 
     row = ('162600', 'Кузов: Сиденье водителя - замена')

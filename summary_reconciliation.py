@@ -252,15 +252,21 @@ def register_summary_reconciliation(app, db, task_model, fleet_models, mail, inc
             ))
         scoped = []
         for board, description in rows:
-            if board in allowed and (description := without_washing(description)):
-                scoped.append((board, non_tire_defects(description)))
+            if board not in allowed:
+                continue
+            description = without_washing(description)
+            defects = non_tire_defects(description)
+            note = ''
+            if not defects:
+                note = 'шины' if description else 'мойка'
+            scoped.append((board, defects, note))
         history, indexed, candidates = database_evidence(
             db, task_model, mail.model, incontrol.rejections.model, park, allowed, cutoff,
         )
-        pending = list(dict.fromkeys(row for row in scoped if row[1] and not any(
+        repair_rows = list(dict.fromkeys((board, defects) for board, defects, _ in scoped if defects))
+        pending = [row for row in repair_rows if not any(
             covers_repair_defects(description, row[1]) for description in history[row[0]]
-        )))
-        repair_rows = list(dict.fromkeys(row for row in scoped if row[1]))
+        )]
         mail_answers, synced_until, mail_warning, unrelated_replies = (
             reconcile_mail(mail, park, cutoff, pending, indexed) if pending else ({}, None, None, set())
         )
@@ -269,11 +275,11 @@ def register_summary_reconciliation(app, db, task_model, fleet_models, mail, inc
             incontrol, park, cutoff, repair_rows, candidates,
         )
         output = []
-        for row in scoped:
-            board, defects = row
+        for board, defects, note in scoped:
+            row = (board, defects)
             reasons = [reply for reply in (mail_answers.get(row), remote_answers.get(row)) if reply]
-            if not defects:
-                reasons = ['шины']
+            if note:
+                reasons = [note]
             elif (not reasons and not mail_warning and not remote_warning
                   and row in unrelated_replies and row not in remote_matches):
                 reasons = ['заявки нет']
