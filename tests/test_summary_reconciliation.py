@@ -22,6 +22,7 @@ def workbook():
     sheet['B10'], sheet['B11'], sheet['B12'] = 'НЕФАЗ 5299', 'автобус Нефаз 5299', 'НЕФАЗ 5299'
     sheet['A13'], sheet['B13'], sheet['D13'] = 162611, 'ЛиАЗ 621365', 'Автошины: Спустило колесо'
     sheet['A14'], sheet['B14'], sheet['D14'] = 162849, 'НЕФАЗ 5299', 'Мойка: Углубленная мойка'
+    sheet['A15'], sheet['B15'], sheet['D15'] = 162842, 'НЕФАЗ 5299', 'Кузов: Сиденье водителя - Регулировка'
     output = BytesIO()
     book.save(output)
     output.seek(0)
@@ -32,9 +33,9 @@ def test_parse_summary_and_require_all_non_tire_defects():
     cutoff, rows = read_summary(workbook())
     assert cutoff == CUTOFF
     assert rows[0] == ('162600', 'Кузов: Сиденье водителя - замена')
-    assert {board for board, _ in rows} == {'162600', '162604', '162613', '162849'}
+    assert {board for board, _ in rows} == {'162600', '162604', '162613', '162849', '162842'}
     assert non_tire_defects(rows[1][1]) == ''
-    assert without_washing(rows[-1][1]) == ''
+    assert without_washing(rows[-2][1]) == ''
     assert without_washing('Кузов: Сиденье; Мойка: Углубленная мойка') == 'Кузов: Сиденье'
     assert non_tire_defects('Автошины: Износ; Кузов: Сиденье водителя') == 'Кузов: Сиденье водителя'
     assert covers_repair_defects('Сиденье водителя, замена', rows[0][1])
@@ -69,6 +70,9 @@ def test_summary_upload_scopes_rows_to_selected_park(app_ctx, monkeypatch):
         mod.Car(bort='162613', location='1 парк'),
         mod.Car(bort='162611', location='14 парк'),
         mod.Car(bort='162849', location='14 парк'),
+        mod.Car(bort='162842', location='14 парк'),
+        mod.Task(board_number='162842', park='14 парк', status='in_repair',
+                 description='Сиденье водителя, Регулировка', created_at=CUTOFF - timedelta(hours=1)),
     ])
     mod.db.session.commit()
     mail = Mock(return_value=({('162600', 'Кузов: Сиденье водителя - замена'):
@@ -88,6 +92,8 @@ def test_summary_upload_scopes_rows_to_selected_park(app_ctx, monkeypatch):
     assert '162613' not in html
     assert '162611' not in html
     assert '162849' not in html
+    assert '162842' not in html
+    assert 'НЕФАЗ - 3 · На корректировку - 2' in html
     assert mail.call_args.args[3] == [('162600', 'Кузов: Сиденье водителя - замена')]
 
     row = ('162600', 'Кузов: Сиденье водителя - замена')
@@ -176,10 +182,8 @@ def test_mail_index_resumes_and_summary_uses_only_confirmed_replies(app_ctx, mon
     assert not answers
     assert unrelated == {gto}
 
-    answers, _, _, _ = reconcile_mail(
-        integration, '14 парк', sent - timedelta(seconds=1), [row], defaultdict(list), locally_open={row},
-    )
-    assert answers == {row: 'письмо без ответа'}
+    answers, _, _, _ = reconcile_mail(integration, '14 парк', sent - timedelta(seconds=1), [row], defaultdict(list))
+    assert not answers
 
 
 def test_incontrol_search_reads_beyond_four_pages(app_ctx):
