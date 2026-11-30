@@ -68,6 +68,13 @@ def read_summary(upload):
     return cutoff, list(dict.fromkeys(rows))
 
 
+def without_washing(description):
+    """Исключить услуги мойки, сохранив неисправности из смешанных строк."""
+    parts = (part.strip() for part in re.split(r'[;\r\n]+', description))
+    washing = r'(?:заявка на |углубл[её]нная )?мойк[ау](?:\s*:.*)?'
+    return '; '.join(part for part in parts if part and not re.fullmatch(washing, part, re.IGNORECASE))
+
+
 def non_tire_defects(description):
     """Оставить неисправности, за которые отвечает ремонтная служба."""
     parts = (part.strip() for part in re.split(r'[;\r\n]+', description))
@@ -123,7 +130,7 @@ def database_evidence(db, task_model, mail_model, run_model, park, boards, cutof
     return history, mail, remote
 
 
-def reconcile_mail(integration, park, cutoff, pending, indexed):
+def reconcile_mail(integration, park, cutoff, pending, indexed, *, locally_open=()):
     """Сверить заявки и ответы из базы по последнему подходящему письму."""
     rows, synced_until, warning = integration.summary_index.read(park, {row[0] for row in pending}, cutoff)
     originals = defaultdict(list)
@@ -136,11 +143,14 @@ def reconcile_mail(integration, park, cutoff, pending, indexed):
         evidence = (*indexed[board], *originals[board])
         matches = [(received, sent) for received, description, sent in evidence
                    if covers_repair_defects(description, defects)]
-        if not matches and any(sent for _, _, sent in evidence):
+        if (board, defects) not in locally_open and not matches and any(sent for _, _, sent in evidence):
             unrelated_replies.add((board, defects))
         newest = max(matches, key=lambda item: (item[0], item[1] is not None), default=None)
-        if newest and newest[1]:
-            answers[board, defects] = f'отписан в почте {stamp(newest[1])}'
+        if newest:
+            if newest[1] is None and not warning:
+                answers[board, defects] = 'письмо без ответа'
+            elif newest[1] is not None and (board, defects) not in locally_open:
+                answers[board, defects] = f'отписан в почте {stamp(newest[1])}'
     return answers, synced_until, warning, unrelated_replies
 
 
@@ -243,16 +253,19 @@ def register_summary_reconciliation(app, db, task_model, fleet_models, mail, inc
             allowed.update(board for board, in db.session.query(model.bort).filter(
                 model.location == park, model.bort.in_(boards),
             ))
-        scoped = [(board, non_tire_defects(description)) for board, description in rows if board in allowed]
+        scoped = []
+        for board, description in rows:
+            if board in allowed and (description := without_washing(description)):
+                scoped.append((board, non_tire_defects(description)))
         history, indexed, candidates = database_evidence(
             db, task_model, mail.model, incontrol.rejections.model, park, allowed, cutoff,
         )
-        pending = list(dict.fromkeys(row for row in scoped if row[1] and not any(
-            covers_repair_defects(description, row[1]) for description in history[row[0]]
-        )))
         repair_rows = list(dict.fromkeys(row for row in scoped if row[1]))
+        locally_open = {(board, defects) for board, defects in repair_rows
+                        if any(covers_repair_defects(description, defects) for description in history[board])}
         mail_answers, synced_until, mail_warning, unrelated_replies = (
-            reconcile_mail(mail, park, cutoff, pending, indexed) if pending else ({}, None, None, set())
+            reconcile_mail(mail, park, cutoff, repair_rows, indexed, locally_open=locally_open)
+            if repair_rows else ({}, None, None, set())
         )
         db.session.remove()
         remote_answers, remote_warning, remote_matches = reconcile_incontrol(
