@@ -2,6 +2,10 @@
 
 {% block title %}Готовые задачи{% endblock %}
 
+{% block page_styles %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/repair-note.css', v='1') }}">
+{% endblock %}
+
 {% block body %}
     {% if current_user.is_authenticated %}
         {% if current_user.company == 'Сетранс' %}
@@ -116,6 +120,16 @@
                                     {% if task.completed_work %}
                                         <p class="mb-1 text-success small">
                                             {{ 'Отклонено' if task.reject else 'Выполнено' }}: {{ (task.completed_work | completed_work_text).replace('\n', ', ') }}</p>
+                                    {% endif %}
+                                    {% if task.repair_note and not task.reject %}
+                                        <details class="repair-note-history small mt-1">
+                                            <summary>Исходный комментарий мастера</summary>
+                                            <div class="repair-note-box mt-1">
+                                                <p class="repair-note-meta mb-1">{{ task.repair_note.author }} ·
+                                                    {{ format_datetime(task.repair_note.saved_at, '%d.%m.%Y %H:%M') }}</p>
+                                                <p class="repair-note-text mb-0">{{ task.repair_note.note }}</p>
+                                            </div>
+                                        </details>
                                     {% endif %}
                                 </div>
                                 <div class="text-end ms-3" style="min-width: 250px;">

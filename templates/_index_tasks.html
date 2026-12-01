@@ -97,7 +97,7 @@
                                         {{ task.description.replace('\n', ', ') }}
                                         <a href="{{ url_for('edit_description', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
                                            class="ms-2 text-decoration-none"
-                                           title="{% if task.id_to or task.tag == 'to' %}Добавить работы к ТО{% else %}Редактировать{% endif %}">
+                                           title="{% if task.id_to or task.repair_classification_tag == 'to' %}Добавить работы к ТО{% else %}Редактировать{% endif %}">
                                             <i class="bi bi-pencil-square"></i>
                                         </a>
                                     </p>
@@ -166,7 +166,7 @@
                                         </ul>
                                     </div>
 
-                                    {% if task.id_to or task.tag == 'to' %}
+                                    {% if task.id_to or task.repair_classification_tag == 'to' %}
                                         <span title="{{ to_task_notice }}">
                                             <button class="btn btn-sm tag-pill tag-{{ task.tag }} btn-task-action"
                                                     type="button"

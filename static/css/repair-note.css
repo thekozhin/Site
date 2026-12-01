@@ -1,0 +1,57 @@
+.repair-closure {
+    max-width: 760px;
+    color: #192637;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.repair-closure-card {
+    border-color: #d5dfe9;
+    border-radius: .75rem;
+    box-shadow: 0 8px 26px rgb(34 53 74 / 9%);
+}
+
+.repair-note-box {
+    padding: .75rem;
+    border-radius: .5rem;
+    border-inline-start: 3px solid #234d82;
+    background: #edf5ff;
+    color: #192637;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.repair-note-meta {
+    color: #526174;
+    font-size: .8125rem;
+}
+
+.repair-note-meta:empty {
+    display: none;
+}
+
+.repair-note-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.repair-note-history summary {
+    color: #234d82;
+    cursor: pointer;
+}
+
+.repair-closure .repair-insert {
+    --bs-btn-color: #234d82;
+    --bs-btn-bg: #edf5ff;
+    --bs-btn-border-color: #234d82;
+    --bs-btn-hover-color: #18395f;
+    --bs-btn-hover-bg: #dbeafe;
+    --bs-btn-hover-border-color: #234d82;
+    --bs-btn-disabled-color: #526174;
+    --bs-btn-disabled-border-color: #d5dfe9;
+}
+
+.repair-closure .btn-success {
+    --bs-btn-bg: #24643f;
+    --bs-btn-border-color: #24643f;
+    --bs-btn-hover-bg: #1b4e30;
+    --bs-btn-hover-border-color: #1b4e30;
+}

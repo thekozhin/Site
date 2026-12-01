@@ -2,11 +2,16 @@
 
 {% block title %}Завершение задачи{% endblock %}
 
+{% block page_styles %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/repair-note.css', v='1') }}">
+{% endblock %}
+
 {% block body %}
     {% set displayed_work_in = work_in_value if work_in_value is defined and work_in_value else task.work_in %}
     {% set incontrol_paused = incontrol_closure_paused(task) %}
-    <div class="container mt-4">
-        <div class="card">
+    <div class="container repair-closure mt-4">
+        <h1 class="h5 mb-3">Закрытие заявки</h1>
+        <div class="card repair-closure-card">
             <div class="card-body">
                 {% if not show_print_prompt %}
                     Гаражный номер <strong>{{ task.board_number }}</strong>
@@ -43,6 +48,21 @@
                             <small id="incontrolEmptyNotice" class="text-success" role="status" hidden></small>
                         </fieldset>
 
+                        {% if task.tag == 'success' and task.repair_note and task.repair_note.ready %}
+                        <section id="repairHandoff" class="repair-note-box mb-3" aria-labelledby="repairHandoffTitle"
+                                 {{ 'hidden' if main_mode == 'reject' else '' }}>
+                            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                                <div>
+                                    <h2 id="repairHandoffTitle" class="h6 mb-1">Комментарий мастера</h2>
+                                    <p class="repair-note-meta mb-0">Из мобильной версии · {{ task.repair_note.author }} ·
+                                        {{ format_datetime(task.repair_note.saved_at, '%d.%m.%Y %H:%M') }}</p>
+                                </div>
+                                <button type="button" class="btn btn-sm repair-insert" id="repairInsertMain" hidden>Вставить в работы</button>
+                            </div>
+                            <p id="repairHandoffText" class="repair-note-text mt-2 mb-0">{{ task.repair_note.note }}</p>
+                            <p id="repairHandoffFeedback" class="repair-note-meta mb-0" aria-live="polite"></p>
+                        </section>
+                        {% endif %}
                         <div id="closingDetails" {{ 'hidden' if not main_mode else '' }}>
                         <div id="rejectionRequestDescription" {{ 'hidden' if main_mode != 'reject' else '' }}>
                             <p><strong>Причина обращения:</strong></p>
@@ -52,7 +72,7 @@
                             <p><strong>Описание заявки:</strong></p>
                             <p class="text-muted">{{ task.description.replace('\n', ', ') }}</p>
                         </div>
-                    {% if task.id_to or task.tag == 'to' %}
+                    {% if task.id_to or task.repair_classification_tag == 'to' %}
                         <div class="alert alert-warning" role="alert">
                             Это заявка на ТО. Если ТО не выполнено, нажмите «Отклонить»; дополнительные работы не закрывают ТО.
                         </div>
@@ -150,7 +170,7 @@
 {#                            </div>#}
 {#                        </div>#}
 
-                        {% if (task.id_to or task.tag == 'to') and task.description and 'СО' in task.description %}
+                        {% if (task.id_to or task.repair_classification_tag == 'to') and task.description and 'СО' in task.description %}
                         <div class="modal fade" id="seasonalServiceModal" tabindex="-1" aria-hidden="true">
                             <div class="modal-dialog modal-dialog-centered">
                                 <div class="modal-content">
@@ -205,7 +225,8 @@
     </div>
 
     <script src="{{ url_for('static', filename='js/completion-check.js', v='closure-concurrency') }}"></script>
-    <script src="{{ url_for('static', filename='js/incontrol-plan.js', v='rejection-rules') }}"></script>
+    <script src="{{ url_for('static', filename='js/repair-note.js', v='1') }}"></script>
+    <script src="{{ url_for('static', filename='js/incontrol-plan.js', v='repair-note-1') }}"></script>
     <script src="{{ url_for('static', filename='js/incontrol-inline.js', v='closure-concurrency') }}"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
@@ -237,6 +258,12 @@
                 const details=document.getElementById('closingDetails');
                 const confirm=document.getElementById('confirmCompleteBtn');
                 const work=form.elements.completed_work;
+                const handoff=window.repairNoteHandoff;
+                let previousMode=form.querySelector('input[name="main_outcome"]:checked')?.value || '';
+                const workDrafts={
+                    complete: previousMode === 'reject' ? '' : work.value,
+                    reject: previousMode === 'reject' ? work.value : '',
+                };
                 const refreshWork=()=>{
                     if (completionCheck.busy || completionCheck.submitting) return;
                     const mode=form.querySelector('input[name="main_outcome"]:checked')?.value;
@@ -247,6 +274,12 @@
                 work.addEventListener('input',refreshWork);
                 const refreshChoice=()=>{
                     const mode=form.querySelector('input[name="main_outcome"]:checked')?.value;
+                    if (handoff && previousMode !== mode) {
+                        workDrafts[previousMode === 'reject' ? 'reject' : 'complete']=work.value;
+                        work.value=workDrafts[mode === 'reject' ? 'reject' : 'complete'];
+                        previousMode=mode;
+                    }
+                    handoff?.setOutcome(mode, mode === 'complete');
                     details.hidden=!mode;refreshWork();
                     completionCheck.showOutcomeFields(mode);
                     document.getElementById('closureDescription').hidden=mode==='reject';
@@ -270,7 +303,7 @@
             const seasonalServiceModal = seasonalServiceModalEl ? new bootstrap.Modal(seasonalServiceModalEl) : null;
             const seasonalServiceHidden = document.getElementById('seasonal_service');
             const isEvacuation = {{ 'true' if is_evacuation else 'false' }};
-            const isSeasonalServiceTask = {{ 'true' if (task.id_to or task.tag == 'to') and task.description and 'СО' in task.description else 'false' }};
+            const isSeasonalServiceTask = {{ 'true' if (task.id_to or task.repair_classification_tag == 'to') and task.description and 'СО' in task.description else 'false' }};
             const createdAtString = "{{ format_datetime(task.created_at, '%Y-%m-%dT%H:%M') if task.created_at else '' }}";
 
             function formatTimeInput() {

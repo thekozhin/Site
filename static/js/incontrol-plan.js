@@ -45,6 +45,7 @@ window.IncontrolPlan = class IncontrolPlan {
                 try {await this.c.json(this.c.job.action_url,data);await this.c.poll();}catch(e){this.c.fail(e);}
             });
             this.container.append(label,select);this.workWrapper.hidden=true;this.work.required=false;this.confirm.disabled=true;
+            window.repairNoteHandoff?.setOutcome(this.mainMode(), false);
             return;
         }
         if (!this.items.length) {
@@ -77,14 +78,29 @@ window.IncontrolPlan = class IncontrolPlan {
             area.placeholder='';area.value=prior?.work || item.existing_work || '';
             area.disabled=locked || (terminal && item.services && normalized==='выполнено');
             const plan=this;
-            const record={item,area,get action(){return plan.items.length===1 && !terminal && !locked ? plan.mainMode() : action;}};
+            const insertRepairNote = !terminal && !locked ? window.repairNoteHandoff?.makeButton(area) : null;
+            const record={item,area,insertRepairNote,get action(){return plan.items.length===1 && !terminal && !locked ? plan.mainMode() : action;}};
             const choices=[];
+            const repairDrafts = { complete: '', reject: '' };
             for (const [value,text,style] of (this.items.length>1 ? [['complete','Выполнено','success'],['reject','Отклонено','danger']] : [])) {
                 const button=document.createElement('button');button.type='button';button.textContent=text;button.disabled=locked || terminal;
                 const paint=()=>{button.className=`btn btn-${action===value?'':'outline-'}${style}`;button.setAttribute('aria-pressed',String(action===value));};
-                choices.push(paint);button.addEventListener('click',()=>{action=value;choices.forEach(fn=>fn());this.update();});paint();buttons.append(button);
+                choices.push(paint);
+                button.addEventListener('click', () => {
+                    const previous = action;
+                    action = value;
+                    if (insertRepairNote && previous && previous !== action) {
+                        repairDrafts[previous] = area.value;
+                        area.value = repairDrafts[action];
+                        area.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                    choices.forEach(fn => fn());
+                    this.update();
+                });
+                paint();buttons.append(button);
             }
             area.addEventListener('input',()=>this.update());row.append(title);if(this.items.length>1)row.append(buttons);card.append(row,area);
+            if (insertRepairNote) card.append(insertRepairNote);
             if (terminal) {const note=document.createElement('div');note.className='small text-muted mt-1';note.textContent=`В InControl уже ${normalized}; повторно этап не меняем.`;card.append(note);}
             this.container.append(card);this.cards.push(record);
         }
@@ -98,6 +114,7 @@ window.IncontrolPlan = class IncontrolPlan {
     applyMode() {
         const mode=this.mainMode();
         this.details.hidden=!mode;
+        window.repairNoteHandoff?.setOutcome(mode, Array.isArray(this.items) && !this.items.length && !this.locked);
         this.c.showOutcomeFields(mode);
         if (!mode) {this.confirm.disabled=true;return;}
         if (!this.locked) this.form.querySelector('#hidden_action').value=mode==='reject'?'reject':'';
@@ -124,6 +141,9 @@ window.IncontrolPlan = class IncontrolPlan {
     }
     update() {
         const mode = this.mainMode();
+        for (const card of this.cards || []) {
+            if (card.insertRepairNote) card.insertRepairNote.hidden = mode !== 'complete' || card.action !== 'complete';
+        }
         const blocked = mode === 'complete' && this.items?.length === 0
             && this.c.shouldRejectCompletedWork(this.work.value);
         this.c.showWorkRejectionHint(blocked);

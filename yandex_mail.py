@@ -1382,7 +1382,8 @@ class YandexRequests:
     @staticmethod
     def _planned_mail_kind(task):
         """Определить вид планового ТО для подбора письма."""
-        if task.event_type or not (task.id_to or task.tag in ('to', 'otm')):
+        repair_tag = getattr(task, 'repair_classification_tag', task.tag)
+        if task.event_type or not (task.id_to or repair_tag in ('to', 'otm')):
             return None
         description = (task.description or '').partition('\n')[0]
         return maintenance_kind(description)
@@ -1392,7 +1393,8 @@ class YandexRequests:
         if not self.enabled() or task.park not in self.folders() or task.event_type:
             return
         planned_kind = self._planned_mail_kind(task)
-        if not planned_kind and (not task.author_open or task.id_to or task.tag in ('to', 'otm')
+        repair_tag = getattr(task, 'repair_classification_tag', task.tag)
+        if not planned_kind and (not task.author_open or task.id_to or repair_tag in ('to', 'otm')
                                  or task.author_open in (MAIL_TASK_AUTHOR, 'InControl', 'Система')):
             return
         if self.link_for(task) is None:

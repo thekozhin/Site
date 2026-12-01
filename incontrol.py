@@ -2321,7 +2321,8 @@ class IncontrolRejections:
                     raise RejectionError('Автоматическая отписка в InControl выключена для этого парка.')
                 if task.status != 'in_repair' or self.checks.fingerprint(task) != payload['fingerprint']:
                     raise RejectionError('Локальная заявка изменилась или уже закрыта. Требуется ручная проверка.')
-                scheduled_service = bool(task.id_to or task.tag == 'to')
+                repair_tag = getattr(task, 'repair_classification_tag', task.tag)
+                scheduled_service = bool(task.id_to or repair_tag == 'to')
                 if not task.incontrol_task_id and not payload.get('confirmed_remote_id'):
                     # Старый план мог выбрать единственную заявку сам, до подтверждения приёмщиком.
                     payload.update(hint_id=None, remote_id=None, selected_id=None)

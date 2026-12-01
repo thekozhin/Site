@@ -25,6 +25,7 @@ from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import and_, or_, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import selectinload
 from flask import render_template, request, redirect, url_for, flash
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
@@ -315,7 +316,7 @@ TAG_CHOICES = {
 TO_TASK_NOTICE = 'Заявка предназначена для ТО. Тип ТО изменить нельзя, можно добавить только дополнительные работы.'
 
 def is_to_schedule_task(task):
-    return bool(task and (task.id_to or task.tag == 'to'))
+    return bool(task and (task.id_to or task.repair_classification_tag == 'to'))
 
 
 def get_to_base_description(task):
@@ -677,6 +678,25 @@ class Task(db.Model):
     stk_returned = db.Column(db.Boolean, nullable=False, server_default='0')
     unresolved_returned = db.Column(db.Boolean, nullable=False, server_default='0')
     yandex_reply_lookup = db.Column(db.Boolean, nullable=False, server_default='0', index=True)
+    repair_note = db.relationship('TaskRepairNote', uselist=False, cascade='all, delete-orphan', passive_deletes=True)
+
+    @property
+    def repair_classification_tag(self):
+        if self.tag == 'success' and self.repair_note and self.repair_note.ready:
+            return self.repair_note.source_tag or self.tag
+        return self.tag
+
+
+
+class TaskRepairNote(db.Model):
+    __tablename__ = 'task_repair_note'
+
+    task_id = db.Column(db.Integer, db.ForeignKey('task.id', ondelete='CASCADE'), primary_key=True)
+    note = db.Column(db.Text, nullable=False)
+    author = db.Column(db.String(100), nullable=False)
+    saved_at = db.Column(db.DateTime, nullable=False)
+    ready = db.Column(db.Boolean, nullable=False, default=True)
+    source_tag = db.Column(db.String(20))
 
 
 def get_active_task_for_board(board_number, *, lock=False):
@@ -1381,6 +1401,8 @@ def update_tag(task_id):
             task.description = f"ОЗЧ: {ozch_details}"
 
     # --- обновляем tag у Task ---
+    if task.tag == 'success' and new_tag != 'success' and task.repair_note:
+        task.repair_note.ready = False
     task.tag = new_tag
 
     # --- обновляем tag у Elcar1440 ---
@@ -1468,7 +1490,9 @@ def index():
     order = request.args.get('order', session.get('order', 'asc'))
 
     query = Task.query.filter_by(status='in_repair')
-    query = apply_park_filter(query)
+    query = apply_park_filter(query).options(
+        selectinload(Task.repair_note).load_only(TaskRepairNote.source_tag, TaskRepairNote.ready)
+    )
 
     # Проверка допустимых значений
     valid_sort_columns = ['board_number', 'created_at', 'tag']
@@ -1796,7 +1820,7 @@ def about():
     per_page = 50
 
     # order_by перед paginate обязателен для стабильной работы
-    paginated_tasks = query.order_by(Task.completed_at.desc()).paginate(
+    paginated_tasks = query.options(selectinload(Task.repair_note)).order_by(Task.completed_at.desc()).paginate(
         page=page,
         per_page=per_page,
         error_out=False
@@ -2351,7 +2375,7 @@ def complete_task(task_id):
         #if (vehicle and vehicle.contract in excluded_contracts or selected_park == '14 парк') and task.tag != 'to':
         #    return redirect(url_for('index'))
 
-        if (vehicle and vehicle.contract in excluded_contracts) and task.tag != 'to':
+        if (vehicle and vehicle.contract in excluded_contracts) and task.repair_classification_tag != 'to':
             return redirect(url_for('index'))
 
         return render_template(
@@ -5200,7 +5224,12 @@ def create_tasks_from_to_schedule():
                 existing_today_to = Task.query.filter(
                     Task.board_number == sched.bort,
                     Task.park == sched.park,
-                    Task.tag == 'to',
+                    or_(
+                        Task.tag == 'to',
+                        and_(Task.tag == 'success', Task.repair_note.has(
+                            and_(TaskRepairNote.ready.is_(True), TaskRepairNote.source_tag == 'to')
+                        )),
+                    ),
                     func.date(Task.created_at) == today
                 ).first()
 
