@@ -11,6 +11,9 @@
 
                     <!-- Фильтр по датам (правее заголовка) -->
                     <form id="dateFilterForm" action="{{ url_for('about') }}" method="GET" class="d-flex gap-2 align-items-center flex-wrap">
+                        {% if search_term %}
+                            <input type="hidden" name="search" value="{{ search_term }}">
+                        {% endif %}
                         <div class="input-group input-group-sm" style="max-width: 320px;">
                             <span class="input-group-text">С</span>
                             <input type="date" class="form-control" name="date_from"
@@ -77,6 +80,9 @@
                                     <h5 class="mb-1 d-flex justify-content-between">
                                         <span class="d-inline-flex align-items-center gap-2">
                                             <span>{{ task.board_number }}</span>
+                                            {% if search_term %}
+                                                <small class="text-muted fw-normal">{{ task.park }}</small>
+                                            {% endif %}
                                             {% if task.comment %}
                                                 <a href="#"
                                                    class="text-decoration-none comment-option"
@@ -211,7 +217,7 @@
                 </div>
 
                 <!-- Pagination Controls -->
-                {% if pagination.total > pagination.per_page %}
+                {% if pagination and pagination.total > pagination.per_page %}
                     <nav aria-label="Page navigation" class="mt-4">
                         <ul class="pagination justify-content-center">
                             <!-- Previous Page -->

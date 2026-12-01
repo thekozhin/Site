@@ -1075,6 +1075,7 @@ def upload_elbuses():
             existing = Elcar.query.filter_by(vin=vin).first()
 
             if existing:
+                _preserve_completed_vehicle_history(existing, item['bort'], item['location'])
                 # Обновляем существующую запись
                 existing.bort = item['bort']
                 existing.gos_number = item['gos_number']
@@ -1146,6 +1147,23 @@ def add_elcar():
     return render_template('edit_elcar.html', elcar=None)
 
 
+def _preserve_completed_vehicle_history(vehicle, new_board, new_park):
+    if not vehicle.bort or not vehicle.location:
+        return
+    if vehicle.bort == new_board and vehicle.location == new_park:
+        return
+
+    # Заполняем VIN в старых заявках до смены номера или парка.
+    # Так архив сохраняет номер и парк, указанные при ремонте.
+    legacy_tasks = Task.query.filter_by(
+        status='completed', board_number=vehicle.bort, park=vehicle.location
+    ).filter(db.or_(Task.vin.is_(None), Task.vin == ''))
+    if vehicle.vin:
+        legacy_tasks.update({Task.vin: vehicle.vin})
+    elif vehicle.bort != new_board:
+        legacy_tasks.update({Task.board_number: new_board})
+
+
 @application.route('/edit_elcar/<int:elcar_id>', methods=['GET', 'POST'])
 def edit_elcar(elcar_id):
     elcar = Elcar.query.get_or_404(elcar_id)
@@ -1153,6 +1171,7 @@ def edit_elcar(elcar_id):
     if request.method == 'POST':
         old_bort = elcar.bort  # Сохраняем старое значение борта
         new_bort = request.form['bort']  # Получаем новое значение
+        _preserve_completed_vehicle_history(elcar, new_bort, request.form['location'])
 
         # Обновляем данные электробуса
         elcar.bort = new_bort
@@ -1164,10 +1183,12 @@ def edit_elcar(elcar_id):
         elcar.models = request.form['models']
         elcar.comments = request.form['comments']
 
-        # Если изменился bort, обновляем связанные записи в Task
+        # Обновляем номер в незакрытых заявках
         if old_bort != new_bort:
             # Находим все задачи, связанные с этим электробусом
-            tasks_to_update = Task.query.filter_by(board_number=old_bort).all()
+            tasks_to_update = Task.query.filter_by(board_number=old_bort).filter(
+                Task.status.is_distinct_from('completed')
+            ).all()
 
             # Обновляем board_number в каждой задаче
             for task in tasks_to_update:
@@ -1275,6 +1296,7 @@ def edit_car(car_id):
     if request.method == 'POST':
         old_bort = car.bort  # Сохраняем старое значение
         new_bort = request.form['bort']  # Получаем новое значение
+        _preserve_completed_vehicle_history(car, new_bort, request.form['location'])
 
         # Обновляем данные автомобиля
         car.bort = new_bort
@@ -1285,10 +1307,12 @@ def edit_car(car_id):
         car.contract = request.form['contract']
         car.comments = request.form['comments']
 
-        # Если изменился bort, обновляем связанные записи в Task
+        # Обновляем номер в незакрытых заявках
         if old_bort != new_bort:
             # Находим все связанные задачи
-            tasks_to_update = Task.query.filter_by(board_number=old_bort).all()
+            tasks_to_update = Task.query.filter_by(board_number=old_bort).filter(
+                Task.status.is_distinct_from('completed')
+            ).all()
 
             # Обновляем board_number в каждой задаче
             for task in tasks_to_update:
@@ -1697,6 +1721,7 @@ def about():
 
     available_parks = session.get('available_parks', [])
     selected_park = session.get('selected_park')
+    search_term = request.args.get('search', '').strip()
 
     # 1. Оптимизация проверки прав (упрощено)
     if selected_park and selected_park not in available_parks:
@@ -1704,18 +1729,11 @@ def about():
         selected_park = available_parks[0] if available_parks else None
         session['selected_park'] = selected_park
 
-    # 2. Базовый запрос с оптимизацией (загружаем только нужные столбцы, если их много в модели)
-    # Используем .filter вместо .filter_by для единообразия
-    query = Task.query.filter(Task.status == 'completed')
+    if not available_parks:
+        return render_template('about.html', tasks=[], pagination=None, search_term=search_term)
 
-    # 3. Применение фильтров по паркам (ускорена логика условий)
-    if selected_park:
-        query = query.filter(Task.park == selected_park)
-    elif available_parks:
-        query = query.filter(Task.park.in_(available_parks))
-    else:
-        # Если нет доступных парков, возвращаем пустой результат без лишних запросов
-        return render_template('about.html', tasks=[], pagination=None, search_term='')
+    archive_parks = available_parks if search_term or not selected_park else [selected_park]
+    query = Task.query.filter(Task.status == 'completed', Task.park.in_(archive_parks))
 
     date_from = request.args.get('date_from', '').strip()
     date_to = request.args.get('date_to', '').strip()
@@ -1738,35 +1756,38 @@ def about():
         except ValueError:
             pass
 
-    # 4. Поиск (добавлен .low_priority или индексируемые поля)
-    search_term = request.args.get('search', '').strip()
     if search_term:
         vehicle_search = f'%{search_term}%'
-        vehicle_boards = [
-            board for (board,) in Car.query.with_entities(Car.bort).filter(
-                db.or_(
-                    Car.vin.ilike(vehicle_search),
-                    Car.gos_number.ilike(vehicle_search)
-                )
-            ).all()
-        ]
-        vehicle_boards.extend(
-            board for (board,) in Elcar.query.with_entities(Elcar.bort).filter(
-                db.or_(
-                    Elcar.vin.ilike(vehicle_search),
-                    Elcar.gos_number.ilike(vehicle_search)
-                )
-            ).all()
-        )
-
+        board_search = f'{search_term}%'
         search_filters = [
-            Task.board_number.ilike(f'{search_term}%'), # Поиск по началу строки быстрее, чем %term%
+            Task.board_number.ilike(board_search),
             Task.vin.ilike(vehicle_search),
             Task.description.ilike(vehicle_search),
             Task.completed_work.ilike(vehicle_search)
         ]
-        if vehicle_boards:
-            search_filters.append(Task.board_number.in_(vehicle_boards))
+
+        # По текущему бортовому номеру находим VIN для поиска по архиву.
+        vehicle_vins = set()
+        legacy_boards = set()
+        for model in (Car, Elcar):
+            vehicles = model.query.with_entities(model.bort, model.vin, model.location).filter(
+                model.location.in_(available_parks),
+                db.or_(
+                    model.bort.ilike(board_search),
+                    model.vin.ilike(vehicle_search),
+                    model.gos_number.ilike(vehicle_search)
+                )
+            ).all()
+            vehicle_vins.update(vin for _, vin, _ in vehicles if vin)
+            legacy_boards.update((board, park) for board, _, park in vehicles if board)
+
+        if vehicle_vins:
+            search_filters.append(Task.vin.in_(vehicle_vins))
+        if legacy_boards:
+            search_filters.append(db.and_(
+                db.or_(Task.vin.is_(None), Task.vin == ''),
+                db.tuple_(Task.board_number, Task.park).in_(legacy_boards)
+            ))
 
         query = query.filter(db.or_(*search_filters))
 
@@ -1782,17 +1803,28 @@ def about():
     )
 
 
-    board_numbers = [task.board_number for task in paginated_tasks.items]
+    vehicle_vins = {task.vin for task in paginated_tasks.items if task.vin}
+    legacy_boards = {(task.board_number, task.park) for task in paginated_tasks.items if not task.vin}
+    vehicles_by_vin = {}
     vehicles_by_board = {}
-    if board_numbers:
-        cars_rows = Car.query.filter(Car.bort.in_(board_numbers)).all()
-        elcars_rows = Elcar.query.filter(Elcar.bort.in_(board_numbers)).all()
-        vehicles_by_board = {vehicle.bort: vehicle for vehicle in elcars_rows}
-        vehicles_by_board.update({vehicle.bort: vehicle for vehicle in cars_rows})
+    if vehicle_vins or legacy_boards:
+        for model in (Elcar, Car):
+            vehicles = model.query.filter(
+                model.location.in_(available_parks),
+                db.or_(
+                    model.vin.in_(vehicle_vins),
+                    db.tuple_(model.bort, model.location).in_(legacy_boards)
+                )
+            ).all()
+            vehicles_by_vin.update({vehicle.vin: vehicle for vehicle in vehicles if vehicle.vin})
+            vehicles_by_board.update({(vehicle.bort, vehicle.location): vehicle for vehicle in vehicles})
 
     for task in paginated_tasks.items:
-        vehicle = vehicles_by_board.get(task.board_number)
-        task.vehicle_vin = vehicle.vin if vehicle else task.vin
+        vehicle = (
+            vehicles_by_vin.get(task.vin) if task.vin
+            else vehicles_by_board.get((task.board_number, task.park))
+        )
+        task.vehicle_vin = task.vin or (vehicle.vin if vehicle else None)
         task.vehicle_gos_number = vehicle.gos_number if vehicle else None
 
     # 6. Формирование ответа без лишних переменных
@@ -3371,13 +3403,22 @@ def print_task(task_id):
 
 @application.route('/print_completed_task/<int:task_id>', methods=['GET'])
 def print_completed_task(task_id):
+    if not current_user.is_authenticated:
+        return redirect(url_for('login'))
+
+    available_parks = session.get('available_parks', [])
     task = Task.query.get_or_404(task_id)
-    car = Car.query.filter_by(bort=task.board_number).first()
-    elcar = Elcar.query.filter_by(bort=task.board_number).first()
-    vehicle = car if car else elcar
-    selected_park = session.get('selected_park')
-    park_name = PARK_NAME.get(selected_park, selected_park if selected_park else 'Не указан')
-    contract = car.contract if car else elcar.contract if elcar else None
+    if task.park not in available_parks:
+        abort(403)
+
+    vehicle_identity = {'vin': task.vin} if task.vin else {
+        'bort': task.board_number, 'location': task.park
+    }
+    vehicle = Car.query.filter(Car.location.in_(available_parks)).filter_by(**vehicle_identity).first()
+    if vehicle is None:
+        vehicle = Elcar.query.filter(Elcar.location.in_(available_parks)).filter_by(**vehicle_identity).first()
+    park_name = PARK_NAME.get(task.park, task.park or 'Не указан')
+    contract = task.contract or (vehicle.contract if vehicle else None)
 
     description_lines = task.description.split('\n') if task.description else []
     while len(description_lines) < 5:
@@ -3424,12 +3465,12 @@ def print_completed_task(task_id):
         'completed_work_4': completed_lines[3],
         'completed_work_5': completed_lines[4],
         'vehicle': {
-            'bort': vehicle.bort if vehicle else 'Не указан',
+            'bort': task.board_number,
             'gos_number': vehicle.gos_number if vehicle else 'Не указан',
             'year': vehicle.year if vehicle else 'Не указан',
             'vin': vehicle.vin if vehicle else 'Не указан',
-            'location': vehicle.location if vehicle else 'Не указан',
-            'contract': vehicle.contract if vehicle else 'Не указан',
+            'location': task.park or 'Не указан',
+            'contract': contract or 'Не указан',
             'mileage': vehicle.mileage if vehicle and hasattr(vehicle, 'mileage') else 'Не указан'
         } if vehicle else None,
     }
