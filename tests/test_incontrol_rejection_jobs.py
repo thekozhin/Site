@@ -103,6 +103,66 @@ def test_other_user_cannot_access_run(rejection_page):
     assert c.get(f'/incontrol/rejections/{row.id}/status').status_code==404
 
 
+def test_two_users_prepare_separately_and_only_first_closes(rejection_page):
+    mod, first, task, winner, first_token = rejection_page
+    other = mod.User(
+        username='other-closure', password='unused', full_name='Второй приёмщик',
+        company='Сетранс', allowed_parks=['14 парк'],
+    )
+    mod.db.session.add(other)
+    mod.db.session.commit()
+    second = mod.application.test_client()
+    with second.session_transaction() as session:
+        session.update(_user_id=str(other.id), _fresh=True, available_parks=['14 парк'], selected_park='14 парк')
+
+    path = f'/complete_task/{task.id}'
+    g.pop('_login_user', None)
+    g.pop('csrf_token', None)
+    second_token = re.search(r'name="csrf_token" value="([^"]+)"', second.get(path).text)[1]
+    headers = {'Accept': 'application/json'}
+    first_headers = {**headers, 'X-CSRFToken': first_token}
+    second_headers = {**headers, 'X-CSRFToken': second_token}
+    first_work = {'action': 'reject', 'main_outcome': 'reject', 'completed_work': 'Борт на линии'}
+    second_work = {**first_work, 'completed_work': 'Борт не предоставлен'}
+
+    g.pop('_login_user', None)
+    first_plan = first.post(path + '/incontrol-plan', headers=first_headers, data=first_work)
+    g.pop('_login_user', None)
+    second_plan = second.post(path + '/incontrol-plan', headers=second_headers, data=second_work)
+    assert first_plan.status_code == second_plan.status_code == 202
+    assert first_plan.json['run_id'] != second_plan.json['run_id']
+    runs = mod.incontrol_integration.rejections.model
+    first_run = mod.db.session.get(runs, first_plan.json['run_id'])
+    second_run = mod.db.session.get(runs, second_plan.json['run_id'])
+    first_run.state = second_run.state = 'plan'
+    mod.db.session.commit()
+
+    g.pop('_login_user', None)
+    started = first.post(path, headers=first_headers, data=first_work)
+    assert started.json['run_id'] == first_run.id
+    g.pop('_login_user', None)
+    waiting = second.post(path, headers=second_headers, data=second_work)
+    assert waiting.status_code == 202
+    assert second.get(waiting.json['wait_url'], headers=headers).json == {'waiting': True}
+    assert second_run.state == 'plan'
+
+    first_run.state = 'done'
+    mod.db.session.commit()
+    g.pop('_login_user', None)
+    assert first.post(path, headers=first_headers, data={
+        **first_work, 'incontrol_rejection_run': first_run.id,
+    }).status_code == 302
+    g.pop('_login_user', None)
+    closed = second.get(waiting.json['wait_url'], headers=headers)
+    assert closed.json['redirect_url'] == '/'
+    with second.session_transaction() as session:
+        assert ('info', 'Заявка уже закрыта.') in session['_flashes']
+
+    assert task.completed_work == first_work['completed_work']
+    assert task.author_closed == winner.full_name
+    assert second_run.state == 'plan'
+
+
 def test_stale_worker_can_be_resumed(rejection_page):
     m,c,t,u,token=rejection_page
     row=start(rejection_page);row.updated_at=datetime.utcnow()-timedelta(minutes=5);m.db.session.commit()

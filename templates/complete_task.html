@@ -204,9 +204,9 @@
         </div>
     </div>
 
-    <script src="{{ url_for('static', filename='js/completion-check.js', v='rejection-rules') }}"></script>
+    <script src="{{ url_for('static', filename='js/completion-check.js', v='closure-concurrency') }}"></script>
     <script src="{{ url_for('static', filename='js/incontrol-plan.js', v='rejection-rules') }}"></script>
-    <script src="{{ url_for('static', filename='js/incontrol-inline.js', v='offline-11') }}"></script>
+    <script src="{{ url_for('static', filename='js/incontrol-inline.js', v='closure-concurrency') }}"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             const form = document.getElementById('completeForm');
@@ -230,6 +230,9 @@
                 statusPattern: {{ url_for('incontrol_rejection_status', run_id='RUN')|tojson }},
                 actionPattern: {{ url_for('incontrol_rejection_action', run_id='RUN')|tojson }},
             });
+            {% if request.args.get('wait_for_closure') == '1' %}
+                completionCheck.watchClosure({{ url_for('task_closure_state', task_id=task.id)|tojson }});
+            {% endif %}
             if (!completionCheck.plan) {
                 const details=document.getElementById('closingDetails');
                 const confirm=document.getElementById('confirmCompleteBtn');

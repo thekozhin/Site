@@ -109,11 +109,33 @@ window.CompletionCheckController = class CompletionCheckController {
                 throw new Error('Не удалось получить ответ сервера. Проверьте соединение и вход в систему. Введённые данные сохранены в форме.');
             }
             const result = await response.json();
+            if (result.redirect_url) throw Object.assign(new Error(), {redirectUrl: result.redirect_url});
             if (!response.ok) throw new Error(result.message || 'Не удалось выполнить проверку. Повторите попытку.');
             return result;
         } finally {
             clearTimeout(timer);
         }
+    }
+
+    async waitForClosure(url, deadline = Date.now() + 180000) {
+        this.message.textContent = 'Ожидаем завершения заявки…';
+        while (Date.now() < deadline) {
+            const state = await this.request(url);
+            if (!state.waiting) return;
+            await new Promise(resolve => setTimeout(resolve, 1500));
+        }
+        throw new Error('Заявка ещё обрабатывается. Проверьте состояние чуть позже.');
+    }
+
+    async watchClosure(url) {
+        this.setBusy(true);
+        try {
+            await this.waitForClosure(url);
+        } catch (error) {
+            if (error.redirectUrl) { location.assign(error.redirectUrl); return; }
+            this.showFlash(error.message);
+        }
+        this.setBusy(false);
     }
 
     offerOffline(field, id, needsDetails = false) {
@@ -179,6 +201,7 @@ window.CompletionCheckController = class CompletionCheckController {
             this.message.textContent = 'Проверка завершена. Сохраняем закрытие заявки…';
             this.finish(result.check_id);
         } catch (error) {
+            if (error.redirectUrl) { location.assign(error.redirectUrl); return; }
             this.setBusy(false);
             const message = error.name === 'AbortError'
                 ? 'Сервер не ответил вовремя. Заявка не закрыта. Повторите проверку.'

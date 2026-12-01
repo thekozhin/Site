@@ -2102,8 +2102,7 @@ def complete_task(task_id):
         task_id, lock=request.method == 'POST' and 'print_decision' not in request.form
     )
     if task.status != 'in_repair' and 'print_decision' not in request.form:
-        flash('Заявка уже закрыта.', 'info')
-        return redirect(url_for('index'))
+        return incontrol_integration.rejections.closed_response()
     tz = pytz.timezone('Europe/Moscow')
     selected_park = session.get('selected_park')
 

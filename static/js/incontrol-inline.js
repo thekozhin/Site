@@ -33,6 +33,15 @@ window.InlineIncontrolController = class InlineIncontrolController extends Compl
         } catch(e) {this.fail(e);}
     }
     async json(url, body) {
+        let result = await this.fetchJson(url, body);
+        const deadline = Date.now() + 180000;
+        while (result.wait_url) {
+            await this.waitForClosure(result.wait_url, deadline);
+            result = await this.fetchJson(url, body);
+        }
+        return result;
+    }
+    async fetchJson(url, body) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 15000);
         try {
@@ -46,6 +55,7 @@ window.InlineIncontrolController = class InlineIncontrolController extends Compl
                 error.isFormValidation=!response.redirected && response.status===200;throw error;
             }
             const result = await response.json();
+            if (result.redirect_url) throw Object.assign(new Error(), {redirectUrl: result.redirect_url});
             if (!response.ok) {const error=new Error(result.message || 'Не удалось выполнить действие. Проверьте состояние.');error.status=response.status;throw error;}
             return result;
         } finally { clearTimeout(timer); }
@@ -70,6 +80,7 @@ window.InlineIncontrolController = class InlineIncontrolController extends Compl
         }
     }
     fail(e) {
+        if (e.redirectUrl) { location.assign(e.redirectUrl); return; }
         this.error.textContent = e.name === 'AbortError' ? 'Сервер не ответил вовремя. Повторите проверку состояния.' : e.message;
         this.error.hidden = false;
         this.spinner.hidden = true;
