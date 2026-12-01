@@ -5,7 +5,6 @@
 {% block body %}
     <!-- Подключаем Font Awesome для иконок -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     {% if current_user.is_authenticated %}
         {% if current_user.company in ['Сетранс', 'МГТ'] %}
@@ -262,7 +261,7 @@
 
             <style>
                 body {
-                    font-family: 'Jost', sans-serif;
+                    font-family: inherit;
                     font-size: 15px;
                     -webkit-font-smoothing: antialiased;
                     -moz-osx-font-smoothing: grayscale;
