@@ -499,6 +499,71 @@ def test_already_closed_bound_request_can_be_closed_locally_without_touching_new
     assert task.completed_work=='Борт на линии'
 
 
+@pytest.mark.parametrize('remote_open', [False, True])
+def test_closed_remote_plan_releases_failed_process_from_another_user(rejection_page, monkeypatch, remote_open):
+    import incontrol as jobs
+
+    mod, client, task, user, csrf = rejection_page
+    integration = mod.incontrol_integration.rejections
+    old_user = mod.User(username='earlier-receiver', password='unused', allowed_parks=['14 парк'])
+    mod.db.session.add(old_user)
+    mod.db.session.flush()
+    fingerprint = integration.checks.fingerprint(task)
+    failed = integration.model(
+        id='failed-other-user', task_id=task.id, user_id=old_user.id,
+        remote_id=10, state='error', updated_at=utcnow(),
+        payload_encrypted=integration.pack({'started': True, 'remote_id': 10, 'fingerprint': fingerprint}),
+    )
+    draft = integration.model(
+        id='current-user-draft', task_id=task.id, user_id=user.id,
+        state='plan', updated_at=utcnow(),
+        payload_encrypted=integration.pack({
+            'planning': True, 'remote_closed': 10, 'no_remote': True,
+            'child_plan': [], 'fingerprint': fingerprint,
+        }),
+    )
+    mod.db.session.add_all([failed, draft])
+    mod.db.session.commit()
+
+    path = f'/complete_task/{task.id}'
+    work = {'action': 'reject', 'main_outcome': 'reject', 'completed_work': 'Борт на линии'}
+    headers = {'Accept': 'application/json', 'X-CSRFToken': csrf}
+    response = client.post(path, data=work, headers=headers)
+    assert response.json['run_id'] == draft.id
+    assert failed.state == 'superseded' and failed.remote_id is None
+
+    personal = Mock()
+    personal._refresh_token = None
+    personal.session.headers = {'Authorization': 'JWT test-access'}
+    monkeypatch.setattr(integration, 'personal_client', lambda _: personal)
+    search = Mock()
+    monkeypatch.setattr(jobs, 'find_open_main_tasks', search)
+    flow = Mock()
+    flow.return_value.task.return_value = {
+        'id': 10, 'phase': {'phase_name': 'Принято.' if remote_open else 'Выполнено.'},
+        'stage': 'assigned' if remote_open else 'completed',
+        'type_work': {'work_name': 'Заявка на ремонт'},
+    }
+    monkeypatch.setattr(jobs, 'RejectionFlow', flow)
+    drive = Mock()
+    monkeypatch.setattr(jobs, 'drive_flow', drive)
+    integration.slots.acquire()
+    integration.worker(draft.id, 'prepare', None)
+    mod.db.session.expire_all()
+
+    search.assert_not_called()
+    flow.return_value.task.assert_called_once_with(10)
+    drive.assert_not_called()
+    if remote_open:
+        assert draft.state == 'error'
+        assert task.status == 'in_repair'
+    else:
+        assert draft.state == 'no_remote'
+        final = client.post(path, data={**work, 'incontrol_rejection_run': draft.id}, headers=headers)
+        assert final.status_code == 302
+        assert task.status == 'completed' and task.incontrol_task_id == 10
+
+
 @pytest.mark.parametrize('outcome',['ready','blocked','unavailable'])
 @pytest.mark.parametrize('action',['','reject'])
 def test_no_personal_credentials_uses_shared_readonly_check(rejection_page,monkeypatch,outcome,action):

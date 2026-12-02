@@ -2151,7 +2151,9 @@ class IncontrolRejections:
 
     def active_run(self, task_id, *, other_user=False, lock=False):
         """Найти процесс, который уже завершает заявку, среди личных черновиков."""
-        query = self.model.query.filter_by(task_id=task_id).filter(self.model.state != 'consumed')
+        query = self.model.query.filter_by(task_id=task_id).filter(
+            self.model.state.notin_(('consumed', 'superseded'))
+        )
         if other_user:
             query = query.filter(self.model.user_id != current_user.id)
         if lock:
@@ -2163,6 +2165,21 @@ class IncontrolRejections:
                 or row.remote_id is not None or payload.get('started')
             ):
                 return row
+        return None
+
+    def closed_remote_in_plan(self, task, blocked_run):
+        """Разрешить повторную проверку закрытой заявки после сбоя чужого процесса."""
+        if blocked_run.state not in ('error', 'unavailable') or not task.incontrol_task_id:
+            return None
+        remote_id = int(task.incontrol_task_id)
+        if blocked_run.remote_id != remote_id:
+            return None
+        draft = self.model.query.filter_by(task_id=task.id, user_id=current_user.id, state='plan').first()
+        if draft:
+            payload = self.unpack(draft)
+            if (payload.get('fingerprint') == self.checks.fingerprint(task)
+                    and payload.get('remote_closed') == remote_id):
+                return remote_id
         return None
 
     @staticmethod
@@ -2187,7 +2204,8 @@ class IncontrolRejections:
         task = self.checks._task_for_user(task_id)
         if task.status != 'in_repair':
             return self.closed_response()
-        response = jsonify(waiting=self.active_run(task.id, other_user=True) is not None)
+        blocker = self.active_run(task.id, other_user=True)
+        response = jsonify(waiting=bool(blocker and not self.closed_remote_in_plan(task, blocker)))
         response.headers['Cache-Control'] = 'no-store'
         return response
 
@@ -2216,7 +2234,7 @@ class IncontrolRejections:
             self.db.session.rollback()
             return jsonify(message=str(exc)), 409
 
-    def start(self, task, form, planning=False):
+    def start(self, task, form, planning=False, *, require_closed_remote=False):
         """Восстановить или создать процесс и поставить его следующий шаг в очередь."""
         if not self.park_enabled(task.park):
             raise RejectionError('Автоматическая отписка в InControl выключена для этого парка.')
@@ -2232,7 +2250,7 @@ class IncontrolRejections:
         if explicit_mode and explicit_mode != mode:
             raise RejectionError('Результат основной заявки не совпадает с выбранным действием.')
         row = self.model.query.filter_by(task_id=task.id, user_id=current_user.id).with_for_update().first()
-        old = self.unpack(row) if row else {}
+        old = self.unpack(row) if row and row.state != 'superseded' else {}
         if row and planning and (old.get('started') or (row.state == 'running' and not old.get('planning'))):
             response = jsonify(resume_url=url_for('complete_task', task_id=task.id, rejection_run=row.id))
             response.headers['Cache-Control'] = 'no-store'
@@ -2259,6 +2277,8 @@ class IncontrolRejections:
                    'board':task.board_number, 'park':task.park, 'full_name':current_user.full_name,
                    'reason':values['completed_work'], 'form':values, 'form_hash':digest(values),
                    'fingerprint':self.checks.fingerprint(task), 'planning':planning, 'blanket_reject':blanket}
+        if require_closed_remote:
+            payload['require_closed_remote'] = True
         if old.get('fingerprint') == payload['fingerprint']:
             for key in ('confirmed_remote_id', 'child_plan', 'candidates', 'unrelated_remote_ids'):
                 if key in old: payload[key] = old[key]
@@ -2321,6 +2341,8 @@ class IncontrolRejections:
                     raise RejectionError('Автоматическая отписка в InControl выключена для этого парка.')
                 if task.status != 'in_repair' or self.checks.fingerprint(task) != payload['fingerprint']:
                     raise RejectionError('Локальная заявка изменилась или уже закрыта. Требуется ручная проверка.')
+                if payload.get('require_closed_remote') and task.incontrol_task_id != payload['hint_id']:
+                    raise RejectionError('Привязка заявки InControl изменилась. Обновите форму, чтобы продолжить.')
                 repair_tag = getattr(task, 'repair_classification_tag', task.tag)
                 scheduled_service = bool(task.id_to or repair_tag == 'to')
                 if not task.incontrol_task_id and not payload.get('confirmed_remote_id'):
@@ -2352,7 +2374,8 @@ class IncontrolRejections:
                 save(payload)
                 if payload.get('remote_id') is None:
                     payload['lookup_scope'] = 'all-main-v1'
-                    found = find_open_main_tasks(client, payload['board'], payload['park'])
+                    require_closed = payload.get('require_closed_remote')
+                    found = [] if require_closed else find_open_main_tasks(client, payload['board'], payload['park'])
                     hint = payload.get('hint_id')
                     selected = hint or payload.get('confirmed_remote_id')
                     ids = [item['id'] for item in found]
@@ -2363,6 +2386,8 @@ class IncontrolRejections:
                         if (direct.get('type_work') or {}).get('work_name') not in ALLOWED_WORK_NAMES:
                             raise RejectionError('Привязанная заявка имеет неподдерживаемый тип.')
                         if phase in {'новое', 'назначено', 'принято'} and direct.get('stage') not in ('denied', 'completed'):
+                            if require_closed:
+                                raise RejectionError('Заявка снова открыта в InControl. Обновите форму, чтобы продолжить.')
                             found.append(direct); ids.append(selected)
                         elif (phase in {'выполнено', 'отклонено'} or direct.get('stage') in ('denied', 'completed')) and hint == selected:
                             payload.update(no_remote=True, remote_closed=hint, checked_at=utcnow().timestamp(), child_plan=[], candidates=[])
@@ -2452,6 +2477,8 @@ class IncontrolRejections:
         row, task = self.owned(run_id)
         if task.status != 'in_repair':
             return self.closed_response()
+        if row.state == 'superseded':
+            return jsonify(state='error', message='Статус InControl изменился. Откройте форму закрытия заново.')
         if row.state == 'running' and row.updated_at < utcnow() - timedelta(minutes=3):
             row.state = 'error'
             row.message = 'Обработка прервалась. Проверьте состояние перед продолжением.'
@@ -2487,6 +2514,8 @@ class IncontrolRejections:
         row, task = self.owned(run_id, lock=True)
         if task.status != 'in_repair':
             return self.closed_response()
+        if row.state == 'superseded':
+            return jsonify(message='Статус InControl изменился. Откройте форму закрытия заново.'), 409
         if not self.park_enabled(task.park):
             return jsonify(message='Автоматическая отписка в InControl выключена для этого парка.'), 409
         if self.checks.paused(task):
@@ -2494,7 +2523,7 @@ class IncontrolRejections:
         if row.state == 'running' and row.updated_at >= utcnow() - timedelta(minutes=3):
             return self.respond(run_id)
         action = request.form.get('action')
-        if row.state in ('done', 'consumed'):
+        if row.state in ('done', 'no_remote', 'consumed'):
             return self.respond(run_id)
         payload = self.unpack(row)
         if not payload.get('planning') and self.active_run(task.id, other_user=True, lock=True):
@@ -3346,11 +3375,18 @@ class IncontrolIntegration:
 
     def prepare_closure(self, task, form, completed_at, completed_work, is_reject):
         """Проверить основание для закрытия, отложить отписку или запустить личный процесс."""
-        if (self.rejections.park_enabled(task.park) and self.rejections.enabled()
-                and self.rejections.active_run(task.id, other_user=True, lock=True)):
-            return False, None, self.rejections.wait_response(task.id)
         incontrol_paused = self.checks.paused(task)
         offline = incontrol_paused or bool(form.get('offline_run_id') or form.get('offline_check_id'))
+        blocker = None
+        if self.rejections.park_enabled(task.park) and self.rejections.enabled():
+            blocker = self.rejections.active_run(task.id, other_user=True, lock=True)
+        require_closed_remote = bool(
+            blocker and not offline and not form.get('completion_check_id')
+            and not form.get('incontrol_rejection_run') and self.rejections.has_personal_account()
+            and self.rejections.closed_remote_in_plan(task, blocker)
+        )
+        if blocker and not require_closed_remote:
+            return False, None, self.rejections.wait_response(task.id)
         if offline:
             try:
                 self.outbox.stage_closure(task, completed_at, completed_work, is_reject, paused=incontrol_paused)
@@ -3366,7 +3402,10 @@ class IncontrolIntegration:
                 check_error = self.rejections.consume(task, form)
             else:
                 try:
-                    return False, None, self.rejections.start(task, form)
+                    if require_closed_remote:
+                        blocker.state = 'superseded'
+                        blocker.remote_id = None
+                    return False, None, self.rejections.start(task, form, require_closed_remote=require_closed_remote)
                 except (RejectionError, PersonalAccountError) as exc:
                     check_error = str(exc)
                 except SQLAlchemyError:
