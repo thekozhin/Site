@@ -346,32 +346,38 @@ def test_resend_requires_current_document_csrf_and_cooldown(rejection_page):
 
 
 @pytest.mark.parametrize('tag',['success','waiting','otm','in_work'])
-def test_all_main_search_scope_is_independent_of_tag_and_schedule(rejection_page,tag):
+def test_closure_discards_proof_from_previous_lookup_rules(rejection_page,tag):
     m,c,t,u,token=rejection_page
     t.id_to='5084';t.tag=tag;m.db.session.commit()
     row=start(rejection_page)
-    assert m.incontrol_integration.rejections.unpack(row)['lookup_scope']=='all-main-v1'
+    assert m.incontrol_integration.rejections.unpack(row)['lookup_scope']=='work-type-v1'
+    assert m.incontrol_integration.rejections.unpack(row)['closure_work_name']=='Заявка на ремонт'
     assert t.status=='in_repair'
     p=m.incontrol_integration.rejections.unpack(row);p.pop('lookup_scope',None);p['checked_at']=__import__('time').time()
     row.payload_encrypted=m.incontrol_integration.rejections.pack(p);row.state='no_remote';m.db.session.commit()
     response=c.post(f'/complete_task/{t.id}',data={'action':'reject','completed_work':'Борт на линии','incontrol_rejection_run':row.id},headers={'X-CSRFToken':token})
-    assert 'Прежняя проверка учитывала не все типы' in response.text
+    assert 'Прежняя проверка использовала другие правила' in response.text
     assert t.status=='in_repair'
     replacement=start(rejection_page)
     assert replacement.id==row.id
-    assert m.incontrol_integration.rejections.unpack(replacement)['lookup_scope']=='all-main-v1'
+    assert m.incontrol_integration.rejections.unpack(replacement)['lookup_scope']=='work-type-v1'
     assert replacement.state=='running'
 
 
-@pytest.mark.parametrize('multiple',[False,True])
-def test_worker_checks_service_for_repair_label_and_blocks_ambiguous_board(rejection_page,monkeypatch,multiple):
+@pytest.mark.parametrize('repair_count', [0, 1, 2])
+def test_repair_closure_offers_only_repair_requests(rejection_page, monkeypatch, repair_count):
     import incontrol as jobs
     m,c,t,u,token=rejection_page
     t.incontrol_task_id=None;t.id_to=None;t.tag='success';m.db.session.commit()
     row=start(rejection_page)
     client=Mock();client._refresh_token=None;client.session.headers={'Authorization':'JWT test-access'}
     monkeypatch.setattr(m.incontrol_integration.rejections,'personal_client',lambda uid:client)
-    search=Mock(return_value=[{'id':11}]+([{'id':12}] if multiple else []))
+    repair_ids = list(range(11, 11 + repair_count))
+    search = Mock(return_value=[
+        {'id': 10, 'type_work': {'work_name': 'Заявка на сервисное обслуживание'}},
+        {'id': 13, 'type_work': {'work_name': 'Заявка на ремонт с линии'}},
+        *[{'id': remote_id, 'type_work': {'work_name': 'Заявка на ремонт'}} for remote_id in repair_ids],
+    ])
     monkeypatch.setattr(jobs,'find_open_main_tasks',search)
     flow=Mock();monkeypatch.setattr(jobs,'RejectionFlow',flow)
     monkeypatch.setattr(jobs,'read_children',lambda probe: ({'id':11},[{'id':21,'title':'Сервисная задача','phase':'Назначено.'}]))
@@ -379,8 +385,9 @@ def test_worker_checks_service_for_repair_label_and_blocks_ambiguous_board(rejec
     m.db.session.expire_all();current=m.db.session.get(m.incontrol_integration.rejections.model,row.id)
     search.assert_called_once_with(client,t.board_number,t.park)
     assert t.status=='in_repair'
-    assert current.state == 'choose' and current.remote_id is None
-    assert [x['id'] for x in m.incontrol_integration.rejections.unpack(current)['candidates']] == ([11, 12] if multiple else [11])
+    assert current.state == ('choose' if repair_count else 'no_remote')
+    assert current.remote_id is None
+    assert [x['id'] for x in m.incontrol_integration.rejections.unpack(current)['candidates']] == repair_ids
     flow.assert_not_called()
 
 
@@ -500,7 +507,10 @@ def test_already_closed_bound_request_can_be_closed_locally_without_touching_new
 
 
 @pytest.mark.parametrize('remote_open', [False, True])
-def test_closed_remote_plan_releases_failed_process_from_another_user(rejection_page, monkeypatch, remote_open):
+@pytest.mark.parametrize('wrong_type', [False, True])
+def test_closed_remote_plan_releases_failed_process_from_another_user(
+    rejection_page, monkeypatch, remote_open, wrong_type,
+):
     import incontrol as jobs
 
     mod, client, task, user, csrf = rejection_page
@@ -536,13 +546,13 @@ def test_closed_remote_plan_releases_failed_process_from_another_user(rejection_
     personal._refresh_token = None
     personal.session.headers = {'Authorization': 'JWT test-access'}
     monkeypatch.setattr(integration, 'personal_client', lambda _: personal)
-    search = Mock()
+    search = Mock(return_value=[])
     monkeypatch.setattr(jobs, 'find_open_main_tasks', search)
     flow = Mock()
     flow.return_value.task.return_value = {
         'id': 10, 'phase': {'phase_name': 'Принято.' if remote_open else 'Выполнено.'},
         'stage': 'assigned' if remote_open else 'completed',
-        'type_work': {'work_name': 'Заявка на ремонт'},
+        'type_work': {'work_name': 'Заявка на сервисное обслуживание' if wrong_type else 'Заявка на ремонт'},
     }
     monkeypatch.setattr(jobs, 'RejectionFlow', flow)
     drive = Mock()
@@ -551,17 +561,21 @@ def test_closed_remote_plan_releases_failed_process_from_another_user(rejection_
     integration.worker(draft.id, 'prepare', None)
     mod.db.session.expire_all()
 
-    search.assert_not_called()
+    if wrong_type:
+        search.assert_called_once_with(personal, task.board_number, task.park)
+    else:
+        search.assert_not_called()
     flow.return_value.task.assert_called_once_with(10)
     drive.assert_not_called()
-    if remote_open:
+    if remote_open and not wrong_type:
         assert draft.state == 'error'
         assert task.status == 'in_repair'
     else:
         assert draft.state == 'no_remote'
         final = client.post(path, data={**work, 'incontrol_rejection_run': draft.id}, headers=headers)
         assert final.status_code == 302
-        assert task.status == 'completed' and task.incontrol_task_id == 10
+        assert task.status == 'completed'
+        assert task.incontrol_task_id == (None if wrong_type else 10)
 
 
 @pytest.mark.parametrize('outcome',['ready','blocked','unavailable'])

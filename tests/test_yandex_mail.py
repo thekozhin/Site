@@ -1062,7 +1062,10 @@ def test_unlinked_task_can_exclude_unrelated_incontrol_application(rejection_pag
     monkeypatch.setattr(jobs, 'ensure_session', lambda client: None)
     monkeypatch.setattr(jobs, 'capture_session', lambda client: {})
     monkeypatch.setitem(mod.application.extensions['incontrol_accounts'], 'remember_auth', lambda uid, client: None)
-    found = [{'id': 600, 'task_description': 'Другая заявка'}]
+    found = [{
+        'id': 600, 'task_description': 'Другая заявка',
+        'type_work': {'work_name': 'Заявка на ремонт'},
+    }]
     monkeypatch.setattr(jobs, 'find_open_main_tasks', lambda *args: found)
 
     response = client.post(f'/complete_task/{task.id}/incontrol-plan', data={'main_outcome': 'complete'}, headers=headers)

@@ -155,6 +155,19 @@ ALLOWED_WORK_NAMES = {
     'Заявка на ремонт',
     'Заявка на ремонт с линии',
 }
+SERVICE_WORK_NAME = 'Заявка на сервисное обслуживание'
+REPAIR_WORK_NAME = 'Заявка на ремонт'
+CLOSURE_LOOKUP_SCOPE = 'work-type-v1'
+MAINTENANCE_CLOSURE = re.compile(r'(?<!\w)ТО[\s\-‐‑–—]*[12](?!\w)', re.IGNORECASE)
+
+
+def closure_work_name(task):
+    """Определить тип InControl по виду работ в карточке Сетранса."""
+    return SERVICE_WORK_NAME if MAINTENANCE_CLOSURE.search(task.description or '') else REPAIR_WORK_NAME
+
+
+def main_work_name(task):
+    return (task.get('type_work') or {}).get('work_name')
 
 
 LINKED_VIOLATIONS_FIELD = 'Связанные нарушения'
@@ -1455,6 +1468,11 @@ def find_open_main_tasks(client, board, park, service=None):
     raise RejectionError('Не удалось проверить все страницы заявок InControl.')
 
 
+def find_matching_main_tasks(client, board, park, work_name):
+    """Вернуть только открытые заявки типа, подходящего для закрытия."""
+    return [task for task in find_open_main_tasks(client, board, park) if main_work_name(task) == work_name]
+
+
 # --- Чтение связанных задач и проверка решений ---------------------------------
 
 def decisions_from_json(raw):
@@ -1877,9 +1895,8 @@ class CompletionChecks:
         return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
 
     def proof_fingerprint(self, task):
-        # Не принимать старые результаты поиска, который ориентировался только на tag.
         """Связать результат проверки с версией правил поиска."""
-        data = [self.fingerprint(task), 'board-main-v3']
+        data = [self.fingerprint(task), CLOSURE_LOOKUP_SCOPE, closure_work_name(task)]
         return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
     def _task_for_user(self, task_id, lock=False):
@@ -1992,9 +2009,9 @@ class CompletionChecks:
                     state, message = 'error', 'Заявка изменилась. Обновите страницу.'
                 else:
                     board, park = task.board_number, task.park
+                    required_names = {closure_work_name(task)}
                     # Не держим соединение/транзакцию MySQL во время внешнего запроса.
                     self.db.session.remove()
-                    required_names = set(ALLOWED_WORK_NAMES)
                     work_name = self.check_board(board, park, required_names)
                     state = 'blocked' if work_name else 'ready'
                     message = (f'Нельзя закрыть заявку: в InControl ещё открыта «{work_name}».' if work_name else None)
@@ -2167,8 +2184,8 @@ class IncontrolRejections:
                 return row
         return None
 
-    def closed_remote_in_plan(self, task, blocked_run):
-        """Разрешить повторную проверку закрытой заявки после сбоя чужого процесса."""
+    def remote_to_recheck_in_plan(self, task, blocked_run):
+        """Разрешить перепроверку, если старая привязка закрыта или имеет другой тип."""
         if blocked_run.state not in ('error', 'unavailable') or not task.incontrol_task_id:
             return None
         remote_id = int(task.incontrol_task_id)
@@ -2178,7 +2195,7 @@ class IncontrolRejections:
         if draft:
             payload = self.unpack(draft)
             if (payload.get('fingerprint') == self.checks.fingerprint(task)
-                    and payload.get('remote_closed') == remote_id):
+                    and remote_id in (payload.get('remote_closed'), payload.get('ignored_hint_id'))):
                 return remote_id
         return None
 
@@ -2205,7 +2222,7 @@ class IncontrolRejections:
         if task.status != 'in_repair':
             return self.closed_response()
         blocker = self.active_run(task.id, other_user=True)
-        response = jsonify(waiting=bool(blocker and not self.closed_remote_in_plan(task, blocker)))
+        response = jsonify(waiting=bool(blocker and not self.remote_to_recheck_in_plan(task, blocker)))
         response.headers['Cache-Control'] = 'no-store'
         return response
 
@@ -2273,10 +2290,11 @@ class IncontrolRejections:
             if old['form_hash'] != digest(values) or old.get('mode', 'reject') != mode:
                 raise RejectionError('Закрытие уже начато с другими данными. Продолжите прежний процесс из формы закрытия.')
             return self.respond(row.id)
-        payload = {'mode':mode, 'remote_id':None, 'hint_id':hint, 'lookup_scope':'all-main-v1',
+        payload = {'mode':mode, 'remote_id':None, 'hint_id':hint, 'lookup_scope':CLOSURE_LOOKUP_SCOPE,
                    'board':task.board_number, 'park':task.park, 'full_name':current_user.full_name,
                    'reason':values['completed_work'], 'form':values, 'form_hash':digest(values),
                    'fingerprint':self.checks.fingerprint(task), 'planning':planning, 'blanket_reject':blanket}
+        payload['closure_work_name'] = closure_work_name(task)
         if require_closed_remote:
             payload['require_closed_remote'] = True
         if old.get('fingerprint') == payload['fingerprint']:
@@ -2343,8 +2361,10 @@ class IncontrolRejections:
                     raise RejectionError('Локальная заявка изменилась или уже закрыта. Требуется ручная проверка.')
                 if payload.get('require_closed_remote') and task.incontrol_task_id != payload['hint_id']:
                     raise RejectionError('Привязка заявки InControl изменилась. Обновите форму, чтобы продолжить.')
-                repair_tag = getattr(task, 'repair_classification_tag', task.tag)
-                scheduled_service = bool(task.id_to or repair_tag == 'to')
+                work_name = closure_work_name(task)
+                if payload.get('closure_work_name', work_name) != work_name:
+                    raise RejectionError('Тип работ в Сетрансе изменился. Откройте форму закрытия заново.')
+                payload['closure_work_name'] = work_name
                 if not task.incontrol_task_id and not payload.get('confirmed_remote_id'):
                     # Старый план мог выбрать единственную заявку сам, до подтверждения приёмщиком.
                     payload.update(hint_id=None, remote_id=None, selected_id=None)
@@ -2373,23 +2393,35 @@ class IncontrolRejections:
 
                 save(payload)
                 if payload.get('remote_id') is None:
-                    payload['lookup_scope'] = 'all-main-v1'
+                    payload['lookup_scope'] = CLOSURE_LOOKUP_SCOPE
                     require_closed = payload.get('require_closed_remote')
-                    found = [] if require_closed else find_open_main_tasks(client, payload['board'], payload['park'])
+                    board, park = payload['board'], payload['park']
+                    found = [] if require_closed else find_matching_main_tasks(client, board, park, work_name)
                     hint = payload.get('hint_id')
-                    selected = hint or payload.get('confirmed_remote_id')
+                    confirmed = payload.get('confirmed_remote_id')
+                    selected = hint or confirmed
                     ids = [item['id'] for item in found]
                     if selected and selected not in ids:
                         # Отсутствие в поиске само по себе не доказывает закрытие.
                         direct = RejectionFlow(client, payload, save).task(selected)
                         phase = normalized_name((direct.get('phase') or {}).get('phase_name'))
-                        if (direct.get('type_work') or {}).get('work_name') not in ALLOWED_WORK_NAMES:
-                            raise RejectionError('Привязанная заявка имеет неподдерживаемый тип.')
-                        if phase in {'новое', 'назначено', 'принято'} and direct.get('stage') not in ('denied', 'completed'):
+                        terminal = phase in {'выполнено', 'отклонено'} or direct.get('stage') in ('denied', 'completed')
+                        if main_work_name(direct) != work_name:
+                            if hint != selected or main_work_name(direct) not in ALLOWED_WORK_NAMES:
+                                raise RejectionError('Тип выбранной заявки InControl не подходит. Обновите форму.')
+                            payload['ignored_hint_id'] = hint
+                            if terminal:
+                                payload['remote_closed'] = hint
+                            if require_closed:
+                                found = find_matching_main_tasks(client, board, park, work_name)
+                                ids = [item['id'] for item in found]
+                            hint = None
+                            selected = confirmed if confirmed in ids else None
+                        elif phase in {'новое', 'назначено', 'принято'} and not terminal:
                             if require_closed:
                                 raise RejectionError('Заявка снова открыта в InControl. Обновите форму, чтобы продолжить.')
                             found.append(direct); ids.append(selected)
-                        elif (phase in {'выполнено', 'отклонено'} or direct.get('stage') in ('denied', 'completed')) and hint == selected:
+                        elif terminal and hint == selected:
                             payload.update(no_remote=True, remote_closed=hint, checked_at=utcnow().timestamp(), child_plan=[], candidates=[])
                             save(payload)
                             row = self.db.session.get(self.model, run_id)
@@ -2411,10 +2443,8 @@ class IncontrolRejections:
                         row.updated_at = utcnow()
                         self.db.session.commit()
                         return
-                    if not selected and scheduled_service:
-                        service_requests = [item['id'] for item in found if is_service_request(item)]
-                        if len(service_requests) == 1:
-                            selected = service_requests[0]
+                    if not selected and work_name == SERVICE_WORK_NAME and len(found) == 1:
+                        selected = found[0]['id']
                     if not selected:
                         payload['candidates'] = [{'id':x['id'], 'title':(x.get('type_work') or {}).get('work_name','Заявка'),
                                                   'description':x.get('task_description') or ''} for x in found]
@@ -2422,7 +2452,17 @@ class IncontrolRejections:
                         save(payload)
                         row = self.db.session.get(self.model, run_id); row.state='choose'; self.db.session.commit()
                         return
-                    payload.update(remote_id=selected, no_remote=False, selected_id=selected)
+                    payload.update(remote_id=selected, no_remote=False, selected_id=selected, remote_work_name=work_name)
+                    payload.pop('remote_closed', None)
+                elif payload.get('remote_work_name') != work_name:
+                    direct = RejectionFlow(client, payload, save).task(payload['remote_id'])
+                    if main_work_name(direct) != work_name:
+                        row = self.db.session.get(self.model, run_id)
+                        row.state = 'superseded'
+                        row.remote_id = None
+                        self.db.session.commit()
+                        return
+                    payload['remote_work_name'] = work_name
                 if action == 'inspect' or (not payload.get('started') and not payload.get('child_decisions') and not payload.get('blanket_reject')):
                     probe = RejectionFlow(client, payload, save)
                     main, children = read_children(probe)
@@ -2440,7 +2480,7 @@ class IncontrolRejections:
                     row = self.db.session.get(self.model, run_id)
                     row.remote_id=payload['remote_id']
                     local = self.db.session.get(self.Task, row.task_id, populate_existing=True, with_for_update=True)
-                    if local.incontrol_task_id and int(local.incontrol_task_id) != payload['remote_id']:
+                    if local.incontrol_task_id not in (None, payload['remote_id'], payload.get('ignored_hint_id')):
                         raise RejectionError('Привязка локальной заявки изменилась.')
                     local.incontrol_task_id=payload['remote_id']
                     payload['hint_id']=payload['remote_id']
@@ -2502,10 +2542,11 @@ class IncontrolRejections:
                            signature_requested_at=(payload.get('signature_request') or {}).get('at'),
                            child_plan=payload.get('child_plan', []), decisions=payload.get('child_decisions', []),
                            candidates=payload.get('candidates', []), selected_id=payload.get('remote_id') or payload.get('selected_id'),
-                           allow_unrelated=not payload.get('hint_id'),
+                           allow_unrelated=not payload.get('hint_id') or bool(payload.get('ignored_hint_id')),
                            unrelated_remote=bool(payload.get('no_remote') and payload.get('unrelated_remote_ids')),
                            planning=bool(payload.get('planning')),
-                           no_remote=bool(payload.get('no_remote')), remote_closed=payload.get('remote_closed'))
+                           no_remote=bool(payload.get('no_remote')),
+                           remote_closed=payload.get('remote_closed') if not payload.get('ignored_hint_id') else None)
         response.headers['Cache-Control'] = 'no-store'
         return response
 
@@ -2532,7 +2573,7 @@ class IncontrolRejections:
             if payload.get('started') or row.state != 'choose': abort(409)
             candidate_ids = {x['id'] for x in payload.get('candidates', [])}
             choice = request.form.get('remote_id', '')
-            if choice == 'unrelated' and not task.incontrol_task_id:
+            if choice == 'unrelated' and task.incontrol_task_id in (None, payload.get('ignored_hint_id')):
                 selected = None
                 payload['unrelated_remote_ids'] = sorted(candidate_ids)
             else:
@@ -2585,8 +2626,8 @@ class IncontrolRejections:
         if row is None or row.state not in ('done', 'no_remote'):
             return 'Отклонение и подпись заявки в InControl ещё не подтверждены.'
         payload = self.unpack(row)
-        if row.state == 'no_remote' and payload.get('lookup_scope') != 'all-main-v1':
-            return 'Прежняя проверка учитывала не все типы заявок InControl. Начните проверку заново.'
+        if row.state == 'no_remote' and payload.get('lookup_scope') != CLOSURE_LOOKUP_SCOPE:
+            return 'Прежняя проверка использовала другие правила выбора типа заявки InControl. Начните проверку заново.'
         if row.state == 'no_remote' and utcnow().timestamp() - payload.get('checked_at', 0) > 90:
             return 'Проверка отсутствия заявки устарела. В форме закрытия нажмите «Проверить состояние и продолжить».'
         if payload.get('mode', 'reject') != ('reject' if form.get('action') == 'reject' else 'complete'):
@@ -2601,6 +2642,11 @@ class IncontrolRejections:
             submitted.pop('main_outcome')  # Совместимость с уже начатыми процессами прежней формы.
         if payload['fingerprint'] != self.checks.fingerprint(task) or payload['form_hash'] != digest(submitted):
             return 'Данные заявки изменились после подписания. Требуется проверка.'
+        if payload.get('closure_work_name', closure_work_name(task)) != closure_work_name(task):
+            return 'Тип работ в Сетрансе изменился. Откройте форму закрытия заново.'
+        ignored_hint = payload.get('ignored_hint_id')
+        if row.state == 'no_remote' and ignored_hint and task.incontrol_task_id == ignored_hint:
+            task.incontrol_task_id = None
         row.state = 'consumed'  # Коммит — в одной транзакции с локальным закрытием.
         return None
 
@@ -3321,7 +3367,8 @@ class IncontrolIntegration:
                             active_repairs, park, excluded_authors=(MAIL_TASK_AUTHOR, 'InControl', 'Система'),
                         )
                         task, extras = match_imported_repair(
-                            (candidate for candidate in candidates if candidate.incontrol_task_id is None), description,
+                            (candidate for candidate in candidates if candidate.incontrol_task_id is None
+                             and closure_work_name(candidate) == work_name), description,
                         )
                         if task is None:
                             skipped += 1
@@ -3383,7 +3430,7 @@ class IncontrolIntegration:
         require_closed_remote = bool(
             blocker and not offline and not form.get('completion_check_id')
             and not form.get('incontrol_rejection_run') and self.rejections.has_personal_account()
-            and self.rejections.closed_remote_in_plan(task, blocker)
+            and self.rejections.remote_to_recheck_in_plan(task, blocker)
         )
         if blocker and not require_closed_remote:
             return False, None, self.rejections.wait_response(task.id)
