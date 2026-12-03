@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ru">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -8,6 +8,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v='incontrol-pending-1') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/repair-journal.css', v='2') }}">
     <link rel="icon" href="{{ url_for('static', filename='img/logo.png') }}" type="image/png">
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
@@ -45,24 +46,25 @@
     <title>{% block title %}{% endblock %}</title>
     {% block page_styles %}{% endblock %}
 </head>
-<body>
-<div class="container">
-    <header class="p-3 text-bg-white">
-        <div class="container">
-            <div class="d-flex flex-wrap align-items-center justify-content-center justify-content-lg-start">
+<body{% if request.endpoint == 'index' %} class="repair-page"{% endif %}>
+<div class="container site-shell{% if request.endpoint == 'index' %} site-shell-wide{% endif %}">
+    <header class="site-header">
+            <div class="site-header-inner">
+                <div class="site-nav-bar">
                 <a href="{{ url_for('index', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
-                   class="d-flex align-items-center mb-2 mb-lg-0 text-white text-decoration-none me-auto"
-                   style="margin-left: -15px;">
+                   class="site-brand text-decoration-none">
                     <img class="header__img" src="{{ url_for('static', filename='img/law.png') }}"
-                         alt="law" style="height: 55px; width: auto;">
+                         alt="">
+                    <span>СЕТРАНС</span>
                 </a>
                 {% if current_user.is_authenticated %}
+                    <ul class="nav site-nav">
                     {% if current_user.company in ['Сетранс'] %}
-                        <ul class="nav col-12 col-lg-auto me-lg-auto mb-2 justify-content-center mb-md-0">
                         <li>
                             <a href="{{ url_for('index', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
                                class="nav-link px-2 {{ 'text-primary' if request.endpoint == 'index' else 'link-secondary' }}">В
                                 ремонте</a>
+                        </li>
                         <li><a href="{{ url_for('about') }}"
                                class="nav-link px-2 {{ 'text-primary' if request.endpoint == 'about' else 'link-secondary' }}">Готовые</a>
                         <li class="nav-item dropdown">
@@ -92,10 +94,10 @@
 
                 <li class="nav-item dropdown">
                     <a class="nav-link px-2 dropdown-toggle {{ 'text-primary' if request.endpoint in ['evacuation'] else 'link-secondary' }}"
-                       href="#" id="vehiclesDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                       href="#" id="infoDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
                         Инфо
                     </a>
-                    <ul class="dropdown-menu" aria-labelledby="vehiclesDropdown">
+                    <ul class="dropdown-menu" aria-labelledby="infoDropdown">
                         {% if current_user.is_authenticated %}
                             <li><a class="dropdown-item {{ 'active' if request.endpoint == 'evacuation' else '' }}"
                                    href="{{ url_for('evacuation') }}">Эвакуация</a></li>
@@ -194,9 +196,11 @@
                 {% endif %}
                 </ul>
                 {% endif %}
+                </div>
 
+                <div class="site-tools">
                 {% if current_user.is_authenticated %}
-                    <div class="dropdown me-2">
+                    <div class="dropdown">
                         <button class="btn btn-outline-secondary dropdown-toggle" type="button" id="parkDropdown"
                                 data-bs-toggle="dropdown" aria-expanded="false">
                             {{ session.get('selected_park', 'Выберите парк') }}
@@ -220,24 +224,24 @@
 
                     {% if current_user.company in ['Сетранс'] %}
                         <div class="text-end">
-                            <button type="button" class="btn btn-primary me-2" data-bs-toggle="modal"
+                            <button type="button" class="btn btn-primary" data-bs-toggle="modal"
                                     data-bs-target="#addTaskModal">Добавить
                             </button>
                         </div>
                     {% endif %}
                 {% endif %}
 
-                <form class="col-12 col-lg-auto mb-3 mb-lg-0 me-lg-2" role="search" method="GET"
+                <form class="site-search" role="search" method="GET"
                       action="{{ url_for('about') }}">
                     <input type="search" class="form-control form-control-dark text-bg-white" name="search"
-                           placeholder="Поиск..." aria-label="Search" value="{{ search_term | default('') }}">
+                           placeholder="Поиск..." aria-label="Поиск заявок" value="{{ search_term | default('') }}">
                 </form>
 
-                <div class="text-end">
+                <div class="site-account">
                     {% if current_user.is_authenticated %}
                         <form action="{{ url_for('logout') }}" method="GET" style="display:inline;">
                             <button type="submit"
-                                    class="btn btn-outline-orange me-2">{{ current_user.full_name }}</button>
+                                    class="btn site-account-name" title="Выйти">{{ current_user.full_name }}</button>
                         </form>
                         <a href="{{ url_for('incontrol_settings') }}" class="btn btn-outline-secondary"
                            title="Настройки аккаунта и закрытия заявок" aria-label="Настройки аккаунта и закрытия заявок">
@@ -249,8 +253,8 @@
                         </button>
                     {% endif %}
                 </div>
+                </div>
             </div>
-        </div>
     </header>
 
     <!-- Включаем модальное окно входа -->
