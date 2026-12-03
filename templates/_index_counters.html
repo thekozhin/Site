@@ -39,10 +39,6 @@
                         </div>
                         <strong class="ps-2">
                             КТГ парка:
-                            {% if ktg_park is not none %}
-                                <span class="ktg-badge {{ 'val-good' if ktg_park >= 95 else 'val-bad' }}">{{ ktg_park }} %</span>
-                            {% else %}
-                                <span class="text-muted" aria-label="Данных КТГ нет">—</span>
-                            {% endif %}
+                            <span class="ktg-badge {% if ktg_park is not none and ktg_park >= 95 %}val-good{% else %}val-bad{% endif %}">{{ ktg_park }} %</span>
                         </strong>
                     </div>

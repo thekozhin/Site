@@ -3,21 +3,6 @@ class IndexLiveUpdates {
     constructor(root) {
         this.root = root;
         this.list = document.getElementById('taskList');
-        this.columnHeadings = document.getElementById('repairColumnHeadings');
-        this.viewTitle = document.getElementById('repairViewTitle');
-        this.empty = document.getElementById('repairEmpty');
-        this.filterButtons = [...root.querySelectorAll('[data-repair-filter]')];
-        this.selectedFilter = 'all';
-        this.viewButtons = [...root.querySelectorAll('[data-repair-view]')];
-        this.rows = [...this.list.children];
-        let savedView = null;
-        try { savedView = localStorage.getItem('setrans-repair-view'); } catch {}
-        this.setView(savedView === 'board' ? 'board' : 'journal');
-        this.viewButtons.forEach(button => button.addEventListener('click', () => {
-            const view = button.dataset.repairView;
-            this.setView(view);
-            try { localStorage.setItem('setrans-repair-view', view); } catch {}
-        }));
         this.search = document.querySelector('.form-control-dark');
         this.status = document.getElementById('indexRefreshStatus');
         this.interval = Number(root.dataset.refreshInterval) || 300000;
@@ -29,11 +14,6 @@ class IndexLiveUpdates {
         this.stopped = false;
         this.lastHtml = {};
         this.search?.addEventListener('input', () => this.filter());
-        this.filterButtons.forEach(button => button.addEventListener('click', () => {
-            this.selectedFilter = button.dataset.repairFilter;
-            this.filterButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-            this.filter();
-        }));
         document.addEventListener('input', () => { this.lastInputAt = Date.now(); });
         document.addEventListener('keydown', event => {
             if (event.key === 'Tab') this.keyboardNavigation = true;
@@ -93,55 +73,10 @@ class IndexLiveUpdates {
     }
 
     filter() {
-        const term = (this.search?.value || '').trim().toLowerCase();
-        let visible = 0;
-        this.rows.forEach(item => {
-            const lane = item.dataset.repairLane === 'ozch' ? 'waiting' : item.dataset.repairLane;
-            const matches = (this.selectedFilter === 'all' || this.selectedFilter === lane)
-                && item.textContent.toLowerCase().includes(term);
-            item.hidden = !matches;
-            if (matches) visible += 1;
+        const term = (this.search?.value || '').toLowerCase();
+        this.list.querySelectorAll('.list-group-item').forEach(item => {
+            item.style.display = item.textContent.toLowerCase().includes(term) ? '' : 'none';
         });
-        this.empty.hidden = visible > 0;
-    }
-
-    setView(view) {
-        this.view = view;
-        this.columnHeadings.hidden = view === 'board';
-        this.viewTitle.textContent = view === 'board' ? 'Доска ремонта' : 'Журнал смены';
-        this.viewButtons.forEach(button => {
-            const selected = button.dataset.repairView === view;
-            button.classList.toggle('active', selected);
-            button.setAttribute('aria-pressed', String(selected));
-        });
-        this.renderView();
-    }
-
-    renderView() {
-        const board = this.view === 'board';
-        this.list.classList.toggle('repair-board-view', board);
-        if (!board) {
-            this.list.replaceChildren(...this.rows);
-            return;
-        }
-        const lanes = new Map([
-            ['returned', 'Возвраты'], ['waiting', 'В ожидании'],
-            ['in_work', 'В работе'], ['to', 'ТО'], ['other', 'Прочие статусы'],
-        ].map(([key, title]) => {
-            const section = document.createElement('section');
-            section.className = 'repair-lane';
-            const heading = document.createElement('h2');
-            heading.textContent = title;
-            section.append(heading);
-            return [key, section];
-        }));
-        this.rows.forEach(row => {
-            const key = row.dataset.repairLane;
-            const lane = key === 'ozch' ? 'waiting' : key;
-            (lanes.get(lane) || lanes.get('other')).append(row);
-        });
-        this.list.replaceChildren(...[...lanes].filter(([key, section]) =>
-            key !== 'other' || section.childElementCount > 1).map(([, section]) => section));
     }
 
     updateCsrf(token) {
@@ -155,7 +90,7 @@ class IndexLiveUpdates {
         const y = window.scrollY;
         let anchor;
         if (this.list.getBoundingClientRect().top < 0) {
-            anchor = Array.from(this.list.querySelectorAll('.repair-row')).find(item =>
+            anchor = Array.from(this.list.querySelectorAll('[data-task-id]')).find(item =>
                 item.getClientRects().length && item.getBoundingClientRect().bottom > 0);
         }
         const anchorId = anchor?.dataset.taskId;
@@ -172,10 +107,6 @@ class IndexLiveUpdates {
                     bootstrap.Dropdown.getInstance(button)?.dispose();
                 });
                 target.innerHTML = data[key];
-                if (target === this.list) {
-                    this.rows = [...this.list.children];
-                    this.renderView();
-                }
                 this.lastHtml[key] = data[key];
             }
         });

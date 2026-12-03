@@ -1,10 +1,8 @@
 {% for task in tasks %}
-                        <div data-task-id="{{ task.id }}"
-                             data-repair-lane="{{ 'returned' if task.stk_returned or task.unresolved_returned else ('to' if task.id_to or task.repair_classification_tag == 'to' else task.tag) }}"
-                             class="list-group-item repair-row {% if elcars.get(task.board_number) == 'МГТ0019-25' and selected_park == 'Красная Пахра' %}highlight-green{% endif %}">
-                            <div class="repair-row-layout">
-                                <div class="repair-summary">
-                                    <h5 class="repair-board">
+                        <div data-task-id="{{ task.id }}" class="list-group-item {% if elcars.get(task.board_number) == 'МГТ0019-25' and selected_park == 'Красная Пахра' %}highlight-green{% endif %}">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div class="flex-grow-1">
+                                    <h5 class="mb-1 d-flex align-items-center" style="gap: 8px;">
                                         {#                                       <a href="https://setrans.online/about?search={{ task.board_number }}"#}
                                         {#                                          class="text-decoration-none board-link"#}
                                         {#                                          data-board-number="{{ task.board_number }}"#}
@@ -90,31 +88,31 @@
                                             <i class="bi bi-chat-square-text"></i>
                                         </a>
 
+                                        <span class="comment-text" id="comment-text-{{ task.id }}">
+                                            {% if task.comment %}{{ task.comment.replace('\n', ', ') }}{% endif %}
+                                        </span>
                                     </h5>
 
-                                    <p class="repair-description">
+                                    <p class="mb-1 text-muted">
                                         {{ task.description.replace('\n', ', ') }}
                                         <a href="{{ url_for('edit_description', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
                                            class="ms-2 text-decoration-none"
                                            title="{% if task.id_to or task.repair_classification_tag == 'to' %}Добавить работы к ТО{% else %}Редактировать{% endif %}">
                                             <i class="bi bi-pencil-square"></i>
                                         </a>
-                                        <span class="comment-text" id="comment-text-{{ task.id }}">
-                                            {%- if task.comment -%}{{ task.comment.replace('\n', ', ') }}{%- endif -%}
-                                        </span>
                                     </p>
                                 </div>
 
-                                <div class="repair-controls">
-                                    <div class="dropdown repair-event">
-                                        <button class="btn btn-sm dropdown-toggle repair-event-button"
+                                <div class="d-flex align-items-center">
+                                    <div class="dropdown">
+                                        <button class="btn btn-outline-secondary btn-sm dropdown-toggle py-0"
                                                 type="button"
                                                 id="eventDropdown{{ task.id }}"
                                                 data-bs-toggle="dropdown"
                                                 aria-expanded="false"
-                                                aria-label="Изменить метку борта {{ task.board_number }}">
+                                                style="font-size: 0.8rem;">
                                             <span class="event-label">
-                                                {% if task.event_type|default('', true)|lower == 'сход' %}
+                                                {% if task.event_type == 'Сход' %}
                                                     <span class="text-danger fw-bold"><i
                                                             class="bi bi-exclamation-triangle"></i> Сход</span>
                                                 {% elif task.event_type == 'эвакуация' %}
@@ -169,7 +167,7 @@
                                     </div>
 
                                     {% if task.id_to or task.repair_classification_tag == 'to' %}
-                                        <span class="repair-status" title="{{ to_task_notice }}">
+                                        <span title="{{ to_task_notice }}">
                                             <button class="btn btn-sm tag-pill tag-{{ task.tag }} btn-task-action"
                                                     type="button"
                                                     disabled>
@@ -177,7 +175,7 @@
                                             </button>
                                         </span>
                                     {% else %}
-                                        <div class="dropdown repair-status">
+                                        <div class="dropdown">
                                             <button class="btn btn-sm tag-pill tag-{{ task.tag }} dropdown-toggle btn-task-action"
                                                     type="button"
                                                     id="tagDropdown{{ task.id }}" data-bs-toggle="dropdown"
@@ -200,12 +198,13 @@
                                         </div>
                                     {% endif %}
 
-                                    <time class="repair-date" datetime="{{ task.created_at.isoformat() }}">
-                                        {{ task.created_at.strftime('%d.%m.%y %H:%M') }}
-                                    </time>
+                                    <div class="text-end me-3 text-muted" style="line-height: 1.2;">
+                                        <div class="small fw-bold">{{ task.created_at.strftime('%d.%m.%y') }}</div>
+                                        <div class="small">{{ task.created_at.strftime('%H:%M') }}</div>
+                                    </div>
 
                                     <a href="{{ url_for('complete_task', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
-                                       class="btn btn-sm repair-finish">
+                                       class="btn btn-success btn-sm task-btn-fixed">
                                         Завершить
                                     </a>
                                 </div>
