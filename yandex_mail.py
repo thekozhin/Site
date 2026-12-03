@@ -1779,13 +1779,14 @@ class YandexRequests:
         self.db.session.commit()
         self.db.session.remove()
 
-    def _claim_reply(self, message_key):
-        """Захватить запись для отправки, чтобы её одновременно не взял другой процесс."""
+    def _claim_reply(self, message_key, reply_text):
+        """Захватить запись и сохранить точный текст для отправки и копии письма."""
         link = self.model
         now = utcnow()
         claimed = link.query.filter(link.message_key == message_key, link.reply_state == 'pending',
                                     or_(link.reply_next_at.is_(None), link.reply_next_at <= now)).update({
             'reply_state': 'sending', 'reply_attempt_at': now, 'reply_error': None, 'reply_next_at': None,
+            'reply_text': reply_text,
         }, synchronize_session=False)
         self.db.session.commit()
         self.db.session.remove()
@@ -1894,9 +1895,13 @@ class YandexRequests:
                 logger.warning('yandex-mail: борт=%s, task=%s, ответ остался в очереди: %s', board, task_id, error)
             return
 
+        ticket_header = f'Заявка № {link.ticket_number}\n\n'
+        reply_text = link.reply_text
+        if not reply_text.startswith(ticket_header):
+            reply_text = ticket_header + reply_text
         reply = build_reply(link.mailbox, link.recipient, link.subject, link.message_id,
-                            self._reply_message_id(link), link.reply_text)
-        if not self._claim_reply(link.message_key):
+                            self._reply_message_id(link), reply_text)
+        if not self._claim_reply(link.message_key, reply_text):
             return
         expected_states = ('sending',)
         try:

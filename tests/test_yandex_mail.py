@@ -535,7 +535,13 @@ def test_new_mail_with_board_in_subject_replaces_description_and_gets_its_own_re
     mod.db.session.commit()
 
     assert requests.deliver_replies(mail, ADDRESS, task_id=task_id) == 2
-    assert {str(call.args[0]['In-Reply-To']) for call in mail.send_reply.call_args_list} == {ORIGINAL_ID, new_id}
+    assert {
+        str(call.args[0]['In-Reply-To']): call.args[0].get_content().rstrip('\n')
+        for call in mail.send_reply.call_args_list
+    } == {
+        ORIGINAL_ID: f'Заявка № УА160223600\n\n{WORK}',
+        new_id: f'Заявка № УА160223601\n\n{WORK}',
+    }
     assert {item.reply_state for item in requests._links(task_id)} == {'sent'}
     assert requests.deliver_replies(mail, ADDRESS, task_id=task_id) == 0
 
@@ -948,7 +954,7 @@ def test_completion_keeps_incontrol_check_and_sends_exact_reply(completion, monk
         reply = mail.send_reply.call_args.args[0]
         assert str(reply['To']) == 'repair@example.org'
         assert str(reply['In-Reply-To']) == ORIGINAL_ID == str(reply['References'])
-        assert reply.get_content().rstrip('\n') == WORK
+        assert reply.get_content().rstrip('\n') == f'Заявка № УА160222071\n\n{WORK}'
         copy = mail.save_sent_copy.call_args.args[0]
         assert copy['Message-ID'] == reply['Message-ID'] and copy.get_content() == reply.get_content()
         mail.mark_answered.assert_called_once_with('INBOX', ORIGINAL_ID, received.replace(tzinfo=None), uid_hint=None)
@@ -975,6 +981,9 @@ def test_completion_keeps_incontrol_check_and_sends_exact_reply(completion, monk
         assert stored.reply_state == 'sent'
         assert stored.reply_sent_at is not None
         assert mail.send_reply.call_count == (2 if delivery == 'pending' else 1)
+        if delivery == 'pending':
+            first, second = (call.args[0] for call in mail.send_reply.call_args_list)
+            assert first.get_content() == second.get_content() == f'Заявка № УА160222071\n\n{WORK}\n'
         if delivery in ('sent_copy', 'sent_mark'):
             assert stored.reply_sent_at == sent_at
         if delivery in ('verify', 'sent_mark'):
@@ -1000,7 +1009,8 @@ def test_scheduled_reply_check_preserves_in_flight_claim(app_ctx):
     mod.db.session.commit()
 
     def fail_while_another_worker_sends(*args, uid_hint=None):
-        assert requests._claim_reply(requests.model.query.filter_by(task_id=task_id).one().message_key)
+        link = requests.model.query.filter_by(task_id=task_id).one()
+        assert requests._claim_reply(link.message_key, link.reply_text)
         raise MailError('Не удалось проверить письмо')
 
     mail.original_answered.side_effect = fail_while_another_worker_sends
