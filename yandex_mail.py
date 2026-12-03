@@ -470,9 +470,8 @@ class YandexMailbox:
                              criteria or 'общий', len(uids), elapsed)
         return uids
 
-    def _fetch(self, uids, fields, *, purpose):
+    def _fetch(self, uids, fields, *, purpose, batch_size=64):
         """Считать заголовки или содержимое письма пакетами по UID."""
-        batch_size = 64
         for start in range(0, len(uids), batch_size):
             batch = uids[start:start + batch_size]
             started = monotonic()
@@ -618,7 +617,9 @@ class YandexMailbox:
 
     def _matching_message_headers(self, uids, message_id, purpose):
         """Отобрать UID по точному совпадению Message-ID."""
-        for info, raw in self._fetch(uids, 'UID FLAGS BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]', purpose=purpose):
+        for info, raw in self._fetch(
+            uids, 'UID FLAGS BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]', purpose=purpose, batch_size=16,
+        ):
             uid = re.search(rb'\bUID (\d+)', info)
             flags = {flag.lower() for flag in imaplib.ParseFlags(info)}
             if uid and b'\\deleted' not in flags and _message_id(BytesParser(policy=policy.default).parsebytes(raw, headersonly=True)) == message_id:
@@ -711,10 +712,16 @@ class YandexMailbox:
         if self.has_sent_copy(message_id, reply['Date'].datetime):
             return
         sent_folder = self._sent_folder()
-        status, _ = self._imap_call('APPEND', self.imap.append, sent_folder, r'(\Seen)', reply['Date'].datetime,
-                                    reply.as_bytes(policy=policy.SMTP))
+        status, responses = self._imap_call(
+            'APPEND', self.imap.append, sent_folder, r'(\Seen)', reply['Date'].datetime,
+            reply.as_bytes(policy=policy.SMTP),
+        )
         if status != 'OK':
-            raise MailError('Ответ отправлен, но копию не удалось записать в папку отправленных.')
+            # В журнал попадает только служебный код, без ответа сервера целиком.
+            response = next((value for value in (responses or ()) if isinstance(value, bytes)), b'')
+            code = re.match(rb'\[(UNAVAILABLE|OVERQUOTA|TRYCREATE|LIMIT|CANNOT|SERVERBUG)\]', response)
+            detail = f'{status}/{code[1].decode("ascii")}' if code else status
+            raise ImapCommandError(f'Ответ отправлен, но IMAP APPEND отклонил сохранение копии ({detail}).')
         if self.sent_parents_since is not None:
             self.sent_parents_since[1].update(_reply_parent(reply))
 
@@ -1768,10 +1775,10 @@ class YandexRequests:
                   'reply_next_at': next_at}
         if state != 'verify':
             values['reply_attempt_at'] = attempted_at
-        if state in ('sent_copy', 'answered'):
+        if state == 'answered':
             values['reply_sent_at'] = attempted_at
         link = self.model
-        if state == 'sent_mark':
+        if state in SENT_STEPS:
             values['reply_sent_at'] = func.coalesce(link.reply_sent_at, attempted_at)
         link.query.filter(link.message_key == message_key, link.reply_state.in_(expected_states)).update(
             values, synchronize_session=False,

@@ -436,8 +436,9 @@ def test_sent_copy_lookup_does_not_append_an_existing_copy_after_search_error():
     mail.imap.select.return_value = 'OK', [b'1']
     mail.imap.uid.side_effect = [
         ('NO', [b'[UNAVAILABLE] UID SEARCH Backend error.']),
-        ('OK', [b'1']),
-        ('OK', [(b'1 (UID 1 FLAGS ()', f'Message-ID: {ORIGINAL_ID}\r\n\r\n'.encode())]),
+        ('OK', [b' '.join(str(uid).encode() for uid in range(1, 18))]),
+        ('OK', []),
+        ('OK', [(b'17 (UID 17 FLAGS ()', f'Message-ID: {ORIGINAL_ID}\r\n\r\n'.encode())]),
     ]
     reply = EmailMessage()
     reply['Message-ID'] = ORIGINAL_ID
@@ -447,6 +448,8 @@ def test_sent_copy_lookup_does_not_append_an_existing_copy_after_search_error():
 
     assert mail.imap.uid.call_args_list[1].args == ('SEARCH', None, 'UNDELETED', 'SINCE', '20-Nov-2026',
                                                    'BEFORE', '23-Nov-2026')
+    assert mail.imap.uid.call_args_list[2].args[1].split(b',') == [str(uid).encode() for uid in range(1, 17)]
+    assert mail.imap.uid.call_args_list[3].args[1] == b'17'
     mail.imap.append.assert_not_called()
 
 
@@ -964,6 +967,18 @@ def test_completion_keeps_incontrol_check_and_sends_exact_reply(completion, monk
         mail.send_reply.assert_not_called()
 
     assert mod.yandex_requests.deliver_replies(mail, ADDRESS) == 0
+    if delivery == 'sent_copy':
+        original_sent_at = stored.reply_sent_at
+        retry_at = utcnow() + timedelta(minutes=10)
+        monkeypatch.setattr('yandex_mail.utcnow', lambda: retry_at)
+        stored.reply_next_at = retry_at - timedelta(seconds=1)
+        mod.db.session.commit()
+        assert requests.deliver_replies(mail, ADDRESS) == 1
+        stored = requests.model.query.one()
+        assert stored.reply_state == 'sent_copy'
+        assert stored.reply_sent_at == original_sent_at
+        assert stored.reply_attempt_at == retry_at
+
     if delivery in ('pending', 'verify', 'sent_copy', 'sent_mark'):
         for method in (mail.send_reply, mail.save_sent_copy, mail.mark_answered):
             method.side_effect = None
@@ -971,7 +986,7 @@ def test_completion_keeps_incontrol_check_and_sends_exact_reply(completion, monk
             mail.has_sent_copy.return_value = True
         stored = requests.model.query.one()
         sent_at = stored.reply_sent_at
-        stored.reply_next_at = utcnow() - timedelta(seconds=1)
+        stored.reply_next_at = (retry_at if delivery == 'sent_copy' else utcnow()) - timedelta(seconds=1)
         mod.db.session.commit()
         import_requests = Mock()
         monkeypatch.setattr(requests, 'import_requests', import_requests)
