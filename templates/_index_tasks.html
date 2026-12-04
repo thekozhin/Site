@@ -1,4 +1,13 @@
-{% set contract_labels = {'216644': '2', '222150': '6', 'МГТ0105-21': '8'} %}
+{% set contract_labels = {
+    '216644': '2',
+    '222150': '6',
+    'МГТ0107-21': '7',
+    'МГТ0105-21': '8',
+    'МГТ234953-23': '9',
+    'МГТ0019-25': '11',
+    'МГТ0223-25': '12',
+    'МГТ0084-25': '15'
+} %}
 {% for task in tasks %}
                         {% set contract = elcars.get(task.board_number) or cars.get(task.board_number) %}
                         <div data-task-id="{{ task.id }}"
