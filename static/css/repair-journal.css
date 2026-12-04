@@ -84,7 +84,7 @@
 .site-tools .btn-outline-secondary:hover { color: var(--journal-blue); background: var(--journal-tint); }
 
 .site-park .dropdown-toggle,
-.site-park .dropdown-menu,
+:is(.site-park, .site-nav) .dropdown-menu,
 .vehicle-park-select {
     font-family: var(--bs-body-font-family);
     font-size: .8rem;
@@ -108,8 +108,9 @@
     box-shadow: 0 4px 12px rgb(21 38 62 / 8%);
 }
 
-.site-park .dropdown-item { border-radius: 5px; font-weight: 600; }
-.site-park .dropdown-item.active { font-weight: 700; }
+.site-park .dropdown-item { border-radius: 5px; }
+:is(.site-park, .site-nav) .dropdown-item { font-weight: 600; }
+:is(.site-park, .site-nav) .dropdown-item.active { font-weight: 700; }
 .vehicle-park-select { color: var(--journal-ink); }
 
 .site-login,
