@@ -93,6 +93,25 @@ def test_partial_returns_only_current_park_and_no_forms(index_client):
     assert 'Set-Cookie' not in response.headers
 
 
+def test_contract_labels_show_digits_in_full_and_live_repair_rows(index_client):
+    mod, client, _ = index_client
+    mod.db.session.add_all([
+        mod.Car(bort='164076', location='14 парк', contract='216644'),
+        mod.Car(bort='164077', location='14 парк', contract='222150'),
+        mod.Elcar(bort='164078', location='14 парк', contract='МГТ0105-21'),
+        mod.Car(bort='164079', location='14 парк', contract='МГТ0107-21'),
+        mod.Task(board_number='164078', park='14 парк', status='in_repair', description='Ремонт', tag='waiting'),
+        mod.Task(board_number='164079', park='14 парк', status='in_repair', description='Ремонт', tag='waiting'),
+    ])
+    mod.db.session.commit()
+
+    for html in (client.get('/').text, refresh(client).get_json()['tasks_html']):
+        assert html.count('class="repair-contract-label"') == 3
+        assert 'title="Контракт 2 · № 216644">2</span>' in html
+        assert 'title="Контракт 6 · № 222150">6</span>' in html
+        assert 'title="Контракт 8 · № МГТ0105-21">8</span>' in html
+
+
 def test_arrival_dates_follow_the_moscow_calendar_day(index_client):
     mod, client, _ = index_client
     today = incontrol_now().replace(hour=12, minute=15, second=0, microsecond=0)

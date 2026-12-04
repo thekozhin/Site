@@ -1,4 +1,6 @@
+{% set contract_labels = {'216644': '2', '222150': '6', 'МГТ0105-21': '8'} %}
 {% for task in tasks %}
+                        {% set contract = elcars.get(task.board_number) or cars.get(task.board_number) %}
                         <div data-task-id="{{ task.id }}"
                              class="list-group-item repair-row {% if elcars.get(task.board_number) == 'МГТ0019-25' and selected_park == 'Красная Пахра' %}highlight-green{% endif %}">
                             <div class="repair-row-layout">
@@ -9,6 +11,11 @@
                                            style="color: inherit; font-weight: inherit;">
                                             {{ task.board_number }}
                                         </a>
+                                        {% if contract in contract_labels %}
+                                            <span class="repair-contract-label" role="img"
+                                                  aria-label="Контракт {{ contract_labels[contract] }}, номер {{ contract }}"
+                                                  title="Контракт {{ contract_labels[contract] }} · № {{ contract }}">{{ contract_labels[contract] }}</span>
+                                        {% endif %}
 
                                         {% if task.unresolved_returned %}
                                             <i class="bi bi-plus-lg text-danger" role="img"
