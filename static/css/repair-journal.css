@@ -453,8 +453,8 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
     padding: 0;
     border-radius: 0;
 }
-.repair-description { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: .875rem; }
-.repair-description .comment-text:not(:empty) { margin-left: .35rem; font-size: .6rem; }
+.repair-description { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 15px; }
+.repair-description .comment-text:not(:empty) { margin-left: .35rem; font-size: 11px; }
 .repair-controls .btn { white-space: nowrap; font-size: .75rem; }
 .repair-controls .tag-in_work { --status-ink: #195944; --status-fill: #e5f1eb; }
 .repair-controls .tag-waiting { --status-ink: #785610; --status-fill: #fff2d6; }

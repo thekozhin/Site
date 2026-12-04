@@ -245,7 +245,7 @@ def finish_http_load_measurement(response):
 
 
 # Список админов
-allowed_usernames = ['admin', 'plotnikovmi', 'orlovsv','korolevbs','bezzemelnayaay','morozovva','kossakovskyiis']
+allowed_usernames = ['admin', 'plotnikovmi', 'orlovsv','korolevbs','bezzemelnayaay','morozovva','kossakovskyiis','dolgopolovay']
 
 # Пример списка праздничных дней (день, месяц)
 HOLIDAYS = {
