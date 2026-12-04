@@ -571,6 +571,7 @@ def test_incontrol_sync_exact_times_and_common_mutex(sync, monkeypatch):
         return fn()
 
     integration = sync.incontrol_integration
+    monkeypatch.setattr(sync, 'record_integration_sync', lambda name, result: calls.append('record'))
     monkeypatch.setattr(integration, 'run_locked_job', locked)
     monkeypatch.setattr(integration, 'create_tasks_from_incontrol', lambda: calls.append('import'))
     monkeypatch.setattr(integration, 'refresh_incontrol_statuses', lambda: calls.append('cache'))
@@ -587,7 +588,8 @@ def test_incontrol_sync_exact_times_and_common_mutex(sync, monkeypatch):
     for minute in (0, 15, 30, 45):
         clock.now.return_value = start.replace(minute=minute)
         job()
-    assert calls == ['import', 'cache', 'import', 'import', 'cache', 'import']
+    assert calls == ['import', 'record', 'cache', 'import', 'record',
+                     'import', 'record', 'cache', 'import', 'record']
 
 
 def test_mail_scheduler_processes_replies_import_and_index_under_one_lock(sync, monkeypatch):
@@ -607,6 +609,7 @@ def test_mail_scheduler_processes_replies_import_and_index_under_one_lock(sync, 
         return fn()
 
     monkeypatch.setattr(sync.yandex_requests, 'run', run)
+    monkeypatch.setattr(sync, 'record_integration_sync', lambda name, result: calls.append((name, result)))
     monkeypatch.setattr(sync.yandex_requests.summary_index, 'run', lambda: calls.append('index'))
     monkeypatch.setattr(sync, 'run_locked_sync_job', locked)
     sync.start_scheduler()
@@ -616,7 +619,7 @@ def test_mail_scheduler_processes_replies_import_and_index_under_one_lock(sync, 
     assert options == {'misfire_grace_time': 1}
     assert sync_run_times(trigger) == ['10:05:00', '10:20:00', '10:35:00', '10:55:00', '11:05:00']
     assert job() == {'created': 1}
-    assert calls == [{'replies_only': True}, {'import_only': True}, 'index']
+    assert calls == [{'replies_only': True}, {'import_only': True}, ('yandex_mail_sync', {'created': 1}), 'index']
 
 
 def test_two_incontrol_ids_for_same_board_are_imported_after_each_other(sync, monkeypatch):

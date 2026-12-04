@@ -1281,19 +1281,20 @@ class YandexRequests:
         elif lookup_queued:
             self.submit_reply(task_id, board_number)
 
-    def run_cycle(self):
+    def run_cycle(self, record_result):
         """Обработать очередь, импортировать письма и обновить индекс для сверки."""
         self.run(replies_only=True)
         result = self.run(import_only=True)
+        record_result('yandex_mail_sync', result)
         self.summary_index.run()
         return result
 
-    def register_scheduler_jobs(self, add_job, run_locked_job):
+    def register_scheduler_jobs(self, add_job, run_locked_job, record_result):
         """Начинать почтовый цикл под общей блокировкой в заданные минуты."""
         if self.enabled():
             add_job(
                 'yandex_mail_sync',
-                lambda: run_locked_job('yandex_mail_sync', self.run_cycle, 'yandex_mail'),
+                lambda: run_locked_job('yandex_mail_sync', lambda: self.run_cycle(record_result), 'yandex_mail'),
                 CronTrigger(minute='5,20,35,55', second=0, timezone=MOSCOW),
                 misfire_grace_time=1,
             )

@@ -2953,20 +2953,23 @@ class IncontrolIntegration:
         """Запустить обход под общей блокировкой импорта и кеша InControl."""
         return self.run_locked_job(job_name, job_func, 'incontrol_sync')
 
-    def _run_scheduled_sync(self):
+    def _run_scheduled_sync(self, record_result):
         """Импортировать заявки. Дважды в час обновить значки InControl после импорта."""
         refresh_cache = datetime.now(MOSCOW_TZ).minute in (0, 30)
         result = self.create_tasks_from_incontrol()
+        record_result('create_tasks_from_incontrol', result)
         if refresh_cache:
             self.refresh_incontrol_statuses()
         return result
 
-    def register_scheduler_jobs(self, add_job):
+    def register_scheduler_jobs(self, add_job, record_result):
         """Начинать синхронизацию в четверти часа по московскому времени."""
         if self.enabled:
             add_job(
                 'create_tasks_from_incontrol',
-                lambda: self.run_job_once('create_tasks_from_incontrol', self._run_scheduled_sync),
+                lambda: self.run_job_once(
+                    'create_tasks_from_incontrol', lambda: self._run_scheduled_sync(record_result),
+                ),
                 CronTrigger(minute='0,15,30,45', second=0, timezone=MOSCOW_TZ),
                 misfire_grace_time=1,
             )

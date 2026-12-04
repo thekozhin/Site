@@ -3235,9 +3235,7 @@ def run_locked_sync_job(job_name, job_func, lock_scope):
                 if locked != 1:
                     application.logger.info('%s: пропущено, другой обход ещё выполняется', job_name)
                     return {'status': 'skipped', 'reason': 'locked'}
-                result = job_func()
-                record_integration_sync(job_name, result)
-                return result
+                return job_func()
             except Exception as error:
                 db.session.rollback()
                 application.logger.exception('Сбой задания %s', job_name)
@@ -6190,8 +6188,8 @@ def start_scheduler():
     
     register_ktg_scheduler_jobs(add_scheduler_job, CronTrigger)
 
-    incontrol_integration.register_scheduler_jobs(add_scheduler_job)
-    yandex_requests.register_scheduler_jobs(add_scheduler_job, run_locked_sync_job)
+    incontrol_integration.register_scheduler_jobs(add_scheduler_job, record_integration_sync)
+    yandex_requests.register_scheduler_jobs(add_scheduler_job, run_locked_sync_job, record_integration_sync)
 
     scheduler.start()
     application.logger.info(f"Scheduler started in pid={os.getpid()} with jobs={len(scheduler.get_jobs())}")
