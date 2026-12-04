@@ -55,7 +55,7 @@
     object-fit: contain;
 }
 
-.site-nav { gap: 4px; font-size: .82rem; font-weight: 630; }
+.site-nav { gap: 4px; font-size: 16px; font-weight: 630; }
 .site-nav .nav-link { padding: .42rem .65rem; border-radius: 7px; white-space: nowrap; }
 .site-nav .nav-link.text-primary,
 .site-nav .nav-link:hover,
@@ -422,7 +422,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .repair-row.list-group-item:last-child { border-bottom: 1px solid var(--journal-line); }
 .repair-row.list-group-item:hover { background: #f8fafd; }
 .repair-row[hidden] { display: none; }
-.repair-board, .archive-board, .journal-board-number { color: var(--journal-blue); font-size: .94rem; font-weight: 700; }
+.repair-board, .archive-board, .journal-board-number { color: var(--journal-blue); font-size: 16px; font-weight: 700; }
 .repair-board { display: flex; align-items: center; gap: 5px; margin: 0; }
 .repair-contract-label {
     flex: none;
