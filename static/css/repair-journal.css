@@ -83,6 +83,20 @@
 .site-tools .btn-outline-secondary { --bs-btn-color: var(--journal-ink); --bs-btn-border-color: var(--journal-line); }
 .site-tools .btn-outline-secondary:hover { color: var(--journal-blue); background: var(--journal-tint); }
 
+.site-park-tools { display: flex; align-items: center; gap: 10px; }
+.site-sync-times {
+    display: grid;
+    gap: 2px;
+    flex: none;
+    color: #6b7280;
+    font-family: var(--bs-body-font-family);
+    font-size: .6rem;
+    line-height: 1.15;
+    font-weight: 400;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
 .site-park .dropdown-toggle,
 :is(.site-park, .site-nav) .dropdown-menu,
 .vehicle-park-select {

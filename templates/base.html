@@ -8,7 +8,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v='golos-1') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/repair-journal.css', v='local-21') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/repair-journal.css', v='local-22') }}">
     <link rel="icon" href="{{ url_for('static', filename='img/logo.png') }}" type="image/png">
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
@@ -197,26 +197,34 @@
 
                 <div class="site-tools">
                 {% if current_user.is_authenticated %}
-                    <div class="dropdown site-park">
-                        <button class="btn btn-outline-secondary dropdown-toggle" type="button" id="parkDropdown"
-                                data-bs-toggle="dropdown" aria-expanded="false">
-                            {{ session.get('selected_park', 'Выберите парк') }}
-                        </button>
-                        <ul class="dropdown-menu" aria-labelledby="parkDropdown">
-                            {% if allowed_parks %}
-                                {% for park in allowed_parks %}
-                                    <li>
-                                        <a class="dropdown-item {% if park == session.get('selected_park') %}active{% endif %}"
-                                           href="#"
-                                           onclick="selectPark('{{ park }}')">
-                                            {{ park }}
-                                        </a>
-                                    </li>
-                                {% endfor %}
-                            {% else %}
-                                <li><a class="dropdown-item disabled">Нет доступных парков</a></li>
-                            {% endif %}
-                        </ul>
+                    <div class="site-park-tools">
+                        {% if request.endpoint == 'index' and current_user.company == 'Сетранс' %}
+                            <div class="site-sync-times" id="indexSyncTimes" aria-label="Последняя успешная синхронизация, московское время">
+                                <span>InControl обновлён <span data-sync-service="incontrol">{{ sync_times.get('incontrol', '—') }}</span></span>
+                                <span>Почта обновлена <span data-sync-service="mail">{{ sync_times.get('mail', '—') }}</span></span>
+                            </div>
+                        {% endif %}
+                        <div class="dropdown site-park">
+                            <button class="btn btn-outline-secondary dropdown-toggle" type="button" id="parkDropdown"
+                                    data-bs-toggle="dropdown" aria-expanded="false">
+                                {{ session.get('selected_park', 'Выберите парк') }}
+                            </button>
+                            <ul class="dropdown-menu" aria-labelledby="parkDropdown">
+                                {% if allowed_parks %}
+                                    {% for park in allowed_parks %}
+                                        <li>
+                                            <a class="dropdown-item {% if park == session.get('selected_park') %}active{% endif %}"
+                                               href="#"
+                                               onclick="selectPark('{{ park }}')">
+                                                {{ park }}
+                                            </a>
+                                        </li>
+                                    {% endfor %}
+                                {% else %}
+                                    <li><a class="dropdown-item disabled">Нет доступных парков</a></li>
+                                {% endif %}
+                            </ul>
+                        </div>
                     </div>
 
                     <form class="site-search" role="search" method="GET" action="{{ url_for('about') }}">

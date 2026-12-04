@@ -1,6 +1,6 @@
 """Частичное обновление не меняет сессию и не забирает flash/формы."""
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -41,6 +41,28 @@ def test_full_page_has_persistent_forms_and_refresh_containers(index_client):
     assert 'id="indexContractCounters"' not in html and 'data-repair-filter=' not in html
     assert 'js/index-live.js' in html
     assert '}, 300000)' not in html
+
+
+def test_header_displays_only_last_successful_sync_times(index_client):
+    mod, client, _ = index_client
+    assert refresh(client).get_json()['sync_times'] == {}
+    last_success = datetime(2026, 12, 4, 10, 30)
+    mod.db.session.add(mod.IntegrationSyncStatus(service='incontrol', successful_at=last_success))
+    mod.db.session.commit()
+
+    mod.record_integration_sync('create_tasks_from_incontrol', {'status': 'ok', 'errors': 1})
+    mod.record_integration_sync('yandex_mail_sync', {'status': 'error'})
+    assert refresh(client).get_json()['sync_times'] == {'incontrol': '10:30'}
+
+    mod.record_integration_sync('yandex_mail_sync', {'created': 0})
+    mail_finished = mod.db.session.get(mod.IntegrationSyncStatus, 'mail').successful_at
+    mail_time = mail_finished.strftime('%H:%M')
+    assert refresh(client).get_json()['sync_times'] == {'incontrol': '10:30', 'mail': mail_time}
+
+    html = client.get('/').text
+    assert 'data-sync-service="incontrol">10:30</span>' in html
+    assert f'data-sync-service="mail">{mail_time}</span>' in html
+    assert 'indexSyncTimes' not in client.get('/about').text
 
 
 def test_partial_returns_only_current_park_and_no_forms(index_client):

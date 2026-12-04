@@ -1467,6 +1467,7 @@ def index():
     # 3. Настройка времени (Единый московский стандарт)
     tz = pytz.timezone('Europe/Moscow')
     now = datetime.now(tz)
+    sync_times = get_integration_sync_times() if current_user.company == 'Сетранс' else {}
 
     # Расчет смены 08:00 - 08:00
     today_8am = now.replace(hour=8, minute=0, second=0, microsecond=0)
@@ -1685,6 +1686,7 @@ def index():
         index_sort_by=sort_by, index_sort_order=order,
         index_sort_active=session.get('index_sort_selected', False),
         search_term=request.args.get('search', ''),
+        sync_times=sync_times,
         index_today=now.strftime('%Y-%m-%d'),
         index_yesterday=(now - timedelta(days=1)).strftime('%Y-%m-%d'),
         tasks=tasks,
@@ -1723,6 +1725,7 @@ def index():
             tasks_html=render_template('_index_tasks.html', **context),
             counters_html=render_template('_index_counters.html', **context),
             contract_counters_html=render_template('_index_contract_counters.html', **context),
+            sync_times=sync_times,
             park=selected_park or '', sort_by=sort_by, order=order,
             csrf_token=generate_csrf(),
         )
@@ -3181,6 +3184,34 @@ def save_19():
             }
 
 
+def get_integration_sync_times():
+    """Показать время последнего успешного фонового обхода по Москве."""
+    try:
+        return {service: finished.strftime('%H:%M') for service, finished in
+                db.session.query(IntegrationSyncStatus.service, IntegrationSyncStatus.successful_at)}
+    except SQLAlchemyError:
+        db.session.rollback()
+        return {}
+
+
+def record_integration_sync(job_name, result):
+    """Сохранить успешный обход, пока удерживается блокировка планировщика."""
+    if not isinstance(result, dict):
+        return
+    if job_name == 'create_tasks_from_incontrol' and result.get('status') == 'ok' and result.get('errors') == 0:
+        service = 'incontrol'
+    elif job_name == 'yandex_mail_sync' and 'created' in result and result.get('status', 'ok') == 'ok':
+        service = 'mail'
+    else:
+        return
+    try:
+        db.session.merge(IntegrationSyncStatus(service=service, successful_at=datetime.now(tz).replace(tzinfo=None)))
+        db.session.commit()
+    except SQLAlchemyError as error:
+        db.session.rollback()
+        application.logger.warning('%s: не удалось сохранить время синхронизации (%s)', job_name, type(error).__name__)
+
+
 def run_locked_sync_job(job_name, job_func, lock_scope):
     with application.app_context():
         # GET_LOCK принадлежит физическому соединению, а не транзакции.
@@ -3204,7 +3235,9 @@ def run_locked_sync_job(job_name, job_func, lock_scope):
                 if locked != 1:
                     application.logger.info('%s: пропущено, другой обход ещё выполняется', job_name)
                     return {'status': 'skipped', 'reason': 'locked'}
-                return job_func()
+                result = job_func()
+                record_integration_sync(job_name, result)
+                return result
             except Exception as error:
                 db.session.rollback()
                 application.logger.exception('Сбой задания %s', job_name)
@@ -6177,6 +6210,13 @@ def check_disabled_parks():
             else:
                 logout_user()
                 return redirect(url_for('login'))
+
+
+class IntegrationSyncStatus(db.Model):
+    __tablename__ = 'integration_sync_status'
+
+    service = db.Column(db.String(24), primary_key=True)
+    successful_at = db.Column(db.DateTime, nullable=False)
 
 
 class KtgSnapshot(db.Model):

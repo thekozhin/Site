@@ -127,6 +127,11 @@ class IndexLiveUpdates {
                 this.lastHtml[key] = data[key];
             }
         });
+        if (data.sync_times) {
+            document.querySelectorAll('#indexSyncTimes [data-sync-service]').forEach(time => {
+                time.textContent = data.sync_times[time.dataset.syncService] || '—';
+            });
+        }
         this.filter();
         const updatedAnchor = anchorId && this.list.querySelector(`[data-task-id="${CSS.escape(anchorId)}"]`);
         const offset = updatedAnchor?.getClientRects().length
