@@ -55,7 +55,7 @@
     object-fit: contain;
 }
 
-.site-nav { gap: 4px; font-size: .82rem; font-weight: 630; }
+.site-nav { gap: 4px; font-size: 16px; font-weight: 630; }
 .site-nav .nav-link { padding: .42rem .65rem; border-radius: 7px; white-space: nowrap; }
 .site-nav .nav-link.text-primary,
 .site-nav .nav-link:hover,
