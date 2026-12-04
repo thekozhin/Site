@@ -349,17 +349,21 @@ def test_start_requires_csrf_token(completion, monkeypatch):
     assert mod.completion_checks.model.query.count() == 0
 
 
-def test_legacy_check_uses_description_after_ready_tag(completion,monkeypatch):
+@pytest.mark.parametrize(('description', 'required', 'remote_type'), [
+    ('ТО1 75000', {'Заявка на сервисное обслуживание'}, 'Заявка на сервисное обслуживание'),
+    ('Кран уровня пола', {'Заявка на ремонт', 'Заявка на ремонт с линии'}, 'Заявка на ремонт с линии'),
+])
+def test_legacy_check_uses_description_after_ready_tag(completion,monkeypatch,description,required,remote_type):
     mod,client,task_id=completion
     task=mod.db.session.get(mod.Task,task_id)
-    task.tag='success';task.id_to='5084';task.description='ТО1 75000';mod.db.session.commit()
+    task.tag='success';task.id_to='5084';task.description=description;mod.db.session.commit()
     names=[]
     def check(board,park,required_names):
         names.append(required_names)
-        return 'Заявка на сервисное обслуживание'
+        return remote_type
     monkeypatch.setattr(mod.completion_checks,'check_board',check)
     job=start(completion);mod.completion_checks._run(job['check_id'])
-    assert names==[{'Заявка на сервисное обслуживание'}]
+    assert names==[required]
     assert client.get(job['status_url']).json['state']=='blocked'
     complete(completion,job['check_id'])
     assert saved_task(completion).status=='in_repair'

@@ -350,22 +350,22 @@ def test_closure_discards_proof_from_previous_lookup_rules(rejection_page,tag):
     m,c,t,u,token=rejection_page
     t.id_to='5084';t.tag=tag;m.db.session.commit()
     row=start(rejection_page)
-    assert m.incontrol_integration.rejections.unpack(row)['lookup_scope']=='work-type-v1'
+    assert m.incontrol_integration.rejections.unpack(row)['lookup_scope']=='work-type-v2'
     assert m.incontrol_integration.rejections.unpack(row)['closure_work_name']=='Заявка на ремонт'
     assert t.status=='in_repair'
-    p=m.incontrol_integration.rejections.unpack(row);p.pop('lookup_scope',None);p['checked_at']=__import__('time').time()
+    p=m.incontrol_integration.rejections.unpack(row);p['lookup_scope']='work-type-v1';p['checked_at']=__import__('time').time()
     row.payload_encrypted=m.incontrol_integration.rejections.pack(p);row.state='no_remote';m.db.session.commit()
     response=c.post(f'/complete_task/{t.id}',data={'action':'reject','completed_work':'Борт на линии','incontrol_rejection_run':row.id},headers={'X-CSRFToken':token})
     assert 'Прежняя проверка использовала другие правила' in response.text
     assert t.status=='in_repair'
     replacement=start(rejection_page)
     assert replacement.id==row.id
-    assert m.incontrol_integration.rejections.unpack(replacement)['lookup_scope']=='work-type-v1'
+    assert m.incontrol_integration.rejections.unpack(replacement)['lookup_scope']=='work-type-v2'
     assert replacement.state=='running'
 
 
-@pytest.mark.parametrize('repair_count', [0, 1, 2])
-def test_repair_closure_offers_only_repair_requests(rejection_page, monkeypatch, repair_count):
+@pytest.mark.parametrize(('repair_count', 'line_repair'), [(0, False), (0, True), (1, False), (2, True)])
+def test_repair_closure_offers_both_repair_types(rejection_page, monkeypatch, repair_count, line_repair):
     import incontrol as jobs
     m,c,t,u,token=rejection_page
     t.incontrol_task_id=None;t.id_to=None;t.tag='success';m.db.session.commit()
@@ -373,10 +373,11 @@ def test_repair_closure_offers_only_repair_requests(rejection_page, monkeypatch,
     client=Mock();client._refresh_token=None;client.session.headers={'Authorization':'JWT test-access'}
     monkeypatch.setattr(m.incontrol_integration.rejections,'personal_client',lambda uid:client)
     repair_ids = list(range(11, 11 + repair_count))
+    line_requests = [{'id': 13, 'type_work': {'work_name': 'Заявка на ремонт с линии'}}] if line_repair else []
     search = Mock(return_value=[
         {'id': 10, 'type_work': {'work_name': 'Заявка на сервисное обслуживание'}},
-        {'id': 13, 'type_work': {'work_name': 'Заявка на ремонт с линии'}},
         *[{'id': remote_id, 'type_work': {'work_name': 'Заявка на ремонт'}} for remote_id in repair_ids],
+        *line_requests,
     ])
     monkeypatch.setattr(jobs,'find_open_main_tasks',search)
     flow=Mock();monkeypatch.setattr(jobs,'RejectionFlow',flow)
@@ -385,14 +386,16 @@ def test_repair_closure_offers_only_repair_requests(rejection_page, monkeypatch,
     m.db.session.expire_all();current=m.db.session.get(m.incontrol_integration.rejections.model,row.id)
     search.assert_called_once_with(client,t.board_number,t.park)
     assert t.status=='in_repair'
-    assert current.state == ('choose' if repair_count else 'no_remote')
+    expected_ids = repair_ids + ([13] if line_repair else [])
+    assert current.state == ('choose' if expected_ids else 'no_remote')
     assert current.remote_id is None
-    assert [x['id'] for x in m.incontrol_integration.rejections.unpack(current)['candidates']] == repair_ids
+    assert [x['id'] for x in m.incontrol_integration.rejections.unpack(current)['candidates']] == expected_ids
     flow.assert_not_called()
 
 
 @pytest.mark.parametrize(('extra_type', 'expected'), [
-    (None, 'plan'), ('Заявка на ремонт', 'plan'), ('Заявка на сервисное обслуживание', 'choose'),
+    (None, 'plan'), ('Заявка на ремонт', 'plan'), ('Заявка на ремонт с линии', 'plan'),
+    ('Заявка на сервисное обслуживание', 'choose'),
 ])
 def test_planned_service_opens_unique_service_request_without_selection(rejection_page, monkeypatch, extra_type, expected):
     import incontrol as jobs
@@ -460,14 +463,15 @@ def test_worker_keeps_latest_personal_session_and_uses_job_only_as_fallback(reje
     ('Выполнено.','completed',[{'id':11}],'plan'),
     ('Отклонено.','denied',[],'plan'),
 ])
-def test_missing_bound_request_is_checked_directly_before_replacement(rejection_page,monkeypatch,phase,stage,found,expected):
+@pytest.mark.parametrize('work_name', ['Заявка на ремонт', 'Заявка на ремонт с линии'])
+def test_missing_bound_request_is_checked_directly_before_replacement(rejection_page,monkeypatch,phase,stage,found,expected,work_name):
     import incontrol as jobs
     m,c,t,u,token=rejection_page
     row=start(rejection_page)
     client=Mock();client._refresh_token=None;client.session.headers={'Authorization':'JWT test-access'}
     monkeypatch.setattr(m.incontrol_integration.rejections,'personal_client',lambda uid:client)
     monkeypatch.setattr(jobs,'find_open_main_tasks',lambda *args:list(found))
-    flow=Mock();flow.return_value.task.return_value={'id':10,'phase':{'phase_name':phase},'stage':stage,'type_work':{'work_name':'Заявка на ремонт'}}
+    flow=Mock();flow.return_value.task.return_value={'id':10,'phase':{'phase_name':phase},'stage':stage,'type_work':{'work_name':work_name}}
     monkeypatch.setattr(jobs,'RejectionFlow',flow)
     monkeypatch.setattr(jobs,'read_children',lambda probe: ({'id':10},[{'id':21,'title':'Проверка','phase':'Назначено.'}]))
     m.incontrol_integration.rejections.slots.acquire();m.incontrol_integration.rejections.worker(row.id,'inspect',None)
@@ -475,6 +479,7 @@ def test_missing_bound_request_is_checked_directly_before_replacement(rejection_
     assert current.state==expected
     flow.return_value.task.assert_called_once_with(10)
     payload=m.incontrol_integration.rejections.unpack(current)
+    assert 'ignored_hint_id' not in payload
     if stage in ('denied','completed'):
         assert payload['no_remote'] and payload['remote_closed']==10
         assert payload['child_plan']==[]

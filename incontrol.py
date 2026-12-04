@@ -150,20 +150,23 @@ ORG_TO_PARK = {
 }
 
 
-ALLOWED_WORK_NAMES = {
-    'Заявка на сервисное обслуживание',
-    'Заявка на ремонт',
-    'Заявка на ремонт с линии',
-}
 SERVICE_WORK_NAME = 'Заявка на сервисное обслуживание'
 REPAIR_WORK_NAME = 'Заявка на ремонт'
-CLOSURE_LOOKUP_SCOPE = 'work-type-v1'
+LINE_REPAIR_WORK_NAME = 'Заявка на ремонт с линии'
+REPAIR_WORK_NAMES = frozenset({REPAIR_WORK_NAME, LINE_REPAIR_WORK_NAME})
+ALLOWED_WORK_NAMES = REPAIR_WORK_NAMES | {SERVICE_WORK_NAME}
+CLOSURE_LOOKUP_SCOPE = 'work-type-v2'
 MAINTENANCE_CLOSURE = re.compile(r'(?<!\w)ТО[\s\-‐‑–—]*[12](?!\w)', re.IGNORECASE)
 
 
 def closure_work_name(task):
     """Определить тип InControl по виду работ в карточке Сетранса."""
     return SERVICE_WORK_NAME if MAINTENANCE_CLOSURE.search(task.description or '') else REPAIR_WORK_NAME
+
+
+def compatible_closure_work_names(work_name):
+    """Подходящие типы InControl для категории работ в Сетрансе."""
+    return REPAIR_WORK_NAMES if work_name == REPAIR_WORK_NAME else frozenset({work_name})
 
 
 def main_work_name(task):
@@ -1469,8 +1472,9 @@ def find_open_main_tasks(client, board, park, service=None):
 
 
 def find_matching_main_tasks(client, board, park, work_name):
-    """Вернуть только открытые заявки типа, подходящего для закрытия."""
-    return [task for task in find_open_main_tasks(client, board, park) if main_work_name(task) == work_name]
+    """Вернуть открытые заявки подходящих типов для закрытия."""
+    required_names = compatible_closure_work_names(work_name)
+    return [task for task in find_open_main_tasks(client, board, park) if main_work_name(task) in required_names]
 
 
 # --- Чтение связанных задач и проверка решений ---------------------------------
@@ -2009,7 +2013,7 @@ class CompletionChecks:
                     state, message = 'error', 'Заявка изменилась. Обновите страницу.'
                 else:
                     board, park = task.board_number, task.park
-                    required_names = {closure_work_name(task)}
+                    required_names = compatible_closure_work_names(closure_work_name(task))
                     # Не держим соединение/транзакцию MySQL во время внешнего запроса.
                     self.db.session.remove()
                     work_name = self.check_board(board, park, required_names)
@@ -2298,8 +2302,10 @@ class IncontrolRejections:
         if require_closed_remote:
             payload['require_closed_remote'] = True
         if old.get('fingerprint') == payload['fingerprint']:
-            for key in ('confirmed_remote_id', 'child_plan', 'candidates', 'unrelated_remote_ids'):
+            for key in ('confirmed_remote_id', 'child_plan', 'candidates'):
                 if key in old: payload[key] = old[key]
+            if old.get('lookup_scope') == CLOSURE_LOOKUP_SCOPE and 'unrelated_remote_ids' in old:
+                payload['unrelated_remote_ids'] = old['unrelated_remote_ids']
         if decisions:
             payload['child_decisions'] = decisions
         if row:
@@ -2362,6 +2368,7 @@ class IncontrolRejections:
                 if payload.get('require_closed_remote') and task.incontrol_task_id != payload['hint_id']:
                     raise RejectionError('Привязка заявки InControl изменилась. Обновите форму, чтобы продолжить.')
                 work_name = closure_work_name(task)
+                required_names = compatible_closure_work_names(work_name)
                 if payload.get('closure_work_name', work_name) != work_name:
                     raise RejectionError('Тип работ в Сетрансе изменился. Откройте форму закрытия заново.')
                 payload['closure_work_name'] = work_name
@@ -2393,6 +2400,9 @@ class IncontrolRejections:
 
                 save(payload)
                 if payload.get('remote_id') is None:
+                    if payload.get('lookup_scope') != CLOSURE_LOOKUP_SCOPE:
+                        for key in ('ignored_hint_id', 'unrelated_remote_ids', 'remote_closed'):
+                            payload.pop(key, None)
                     payload['lookup_scope'] = CLOSURE_LOOKUP_SCOPE
                     require_closed = payload.get('require_closed_remote')
                     board, park = payload['board'], payload['park']
@@ -2406,7 +2416,7 @@ class IncontrolRejections:
                         direct = RejectionFlow(client, payload, save).task(selected)
                         phase = normalized_name((direct.get('phase') or {}).get('phase_name'))
                         terminal = phase in {'выполнено', 'отклонено'} or direct.get('stage') in ('denied', 'completed')
-                        if main_work_name(direct) != work_name:
+                        if main_work_name(direct) not in required_names:
                             if hint != selected or main_work_name(direct) not in ALLOWED_WORK_NAMES:
                                 raise RejectionError('Тип выбранной заявки InControl не подходит. Обновите форму.')
                             payload['ignored_hint_id'] = hint
@@ -2456,7 +2466,7 @@ class IncontrolRejections:
                     payload.pop('remote_closed', None)
                 elif payload.get('remote_work_name') != work_name:
                     direct = RejectionFlow(client, payload, save).task(payload['remote_id'])
-                    if main_work_name(direct) != work_name:
+                    if main_work_name(direct) not in required_names:
                         row = self.db.session.get(self.model, run_id)
                         row.state = 'superseded'
                         row.remote_id = None
@@ -3384,7 +3394,7 @@ class IncontrolIntegration:
                         )
                         task, extras = match_imported_repair(
                             (candidate for candidate in candidates if candidate.incontrol_task_id is None
-                             and closure_work_name(candidate) == work_name), description,
+                             and work_name in compatible_closure_work_names(closure_work_name(candidate))), description,
                         )
                         if task is None:
                             skipped += 1
