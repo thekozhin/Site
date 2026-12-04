@@ -1282,23 +1282,20 @@ class YandexRequests:
             self.submit_reply(task_id, board_number)
 
     def run_cycle(self):
-        """Сначала обработать ответы, затем импортировать новые письма."""
+        """Обработать очередь, импортировать письма и обновить индекс для сверки."""
         self.run(replies_only=True)
-        return self.run(import_only=True)
+        result = self.run(import_only=True)
+        self.summary_index.run()
+        return result
 
-    def register_scheduler_jobs(self, add_job, run_locked_job, *, minute='*/1'):
-        """Зарегистрировать общий цикл почты под блокировкой планировщика."""
+    def register_scheduler_jobs(self, add_job, run_locked_job):
+        """Начинать почтовый цикл под общей блокировкой в заданные минуты."""
         if self.enabled():
             add_job(
                 'yandex_mail_sync',
                 lambda: run_locked_job('yandex_mail_sync', self.run_cycle, 'yandex_mail'),
-                CronTrigger(minute=minute, timezone=MOSCOW),
-            )
-
-            add_job(
-                'summary_mail_index',
-                lambda: run_locked_job('summary_mail_index', self.summary_index.run, 'yandex_mail'),
-                CronTrigger(minute='*/2', second=30, timezone=MOSCOW),
+                CronTrigger(minute='5,20,35,55', second=0, timezone=MOSCOW),
+                misfire_grace_time=1,
             )
 
     @staticmethod

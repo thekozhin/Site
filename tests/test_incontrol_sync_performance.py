@@ -1,7 +1,7 @@
 """Сеть без ORM-транзакции, сохранность кеша и защита фоновых заданий."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from incontrol import IncontrolClient, incontrol_now
+from incontrol import IncontrolClient, MOSCOW_TZ, incontrol_now
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -548,41 +548,75 @@ def test_acquired_lock_is_released_even_if_first_commit_fails(sync, monkeypatch)
     assert 'RELEASE_LOCK' in connection.calls[1][0]
 
 
-def test_schedule_offsets_and_common_mutex(sync, monkeypatch):
+def sync_run_times(trigger):
+    current = MOSCOW_TZ.localize(datetime(2026, 12, 4, 10))
+    previous = None
+    times = []
+    for _ in range(5):
+        previous = trigger.get_next_fire_time(previous, current)
+        times.append(previous.strftime('%H:%M:%S'))
+        current = previous + timedelta(seconds=1)
+    return times
+
+
+def test_incontrol_sync_exact_times_and_common_mutex(sync, monkeypatch):
     jobs = {}
-    monkeypatch.setattr(sync, 'add_scheduler_job', lambda name, fn, trigger: jobs.update({name: (fn, trigger)}))
+    monkeypatch.setattr(sync, 'add_scheduler_job', lambda name, fn, trigger, **options: jobs.update({name: (fn, trigger, options)}))
     monkeypatch.setattr(sync.scheduler, 'start', lambda: None)
     monkeypatch.setattr(sync, 'run_startup_report_catchups', lambda: None)
     calls = []
-    monkeypatch.setattr(sync.incontrol_integration, 'run_job_once', lambda name, fn: calls.append(name))
+
+    def locked(name, fn, scope):
+        assert (name, scope) == ('create_tasks_from_incontrol', 'incontrol_sync')
+        return fn()
+
+    integration = sync.incontrol_integration
+    monkeypatch.setattr(integration, 'run_locked_job', locked)
+    monkeypatch.setattr(integration, 'create_tasks_from_incontrol', lambda: calls.append('import'))
+    monkeypatch.setattr(integration, 'refresh_incontrol_statuses', lambda: calls.append('cache'))
+    start = incontrol_now().replace(hour=10, minute=0, second=0, microsecond=0)
+    clock = Mock()
+    monkeypatch.setattr('incontrol.datetime', clock)
     sync.start_scheduler()
-    cache_fn, cache_trigger = jobs['refresh_incontrol_statuses']
-    import_fn, import_trigger = jobs['create_tasks_from_incontrol']
-    assert str(cache_trigger.fields[6]) == '7,37'
-    assert str(import_trigger.fields[6]) == '*/15'
-    cache_fn()
-    import_fn()
-    assert calls == ['refresh_incontrol_statuses', 'create_tasks_from_incontrol']
+
+    assert 'refresh_incontrol_statuses' not in jobs
+    job, trigger, options = jobs['create_tasks_from_incontrol']
+    assert options == {'misfire_grace_time': 1}
+    clock.now.return_value = start
+    assert sync_run_times(trigger) == ['10:00:00', '10:15:00', '10:30:00', '10:45:00', '11:00:00']
+    for minute in (0, 15, 30, 45):
+        clock.now.return_value = start.replace(minute=minute)
+        job()
+    assert calls == ['import', 'cache', 'import', 'import', 'cache', 'import']
 
 
-def test_mail_scheduler_processes_replies_then_import_under_one_lock(sync, monkeypatch):
+def test_mail_scheduler_processes_replies_import_and_index_under_one_lock(sync, monkeypatch):
     jobs = {}
     monkeypatch.setenv('YANDEX_MAIL_ENABLED', '1')
-    monkeypatch.setattr(sync, 'add_scheduler_job', lambda name, fn, trigger: jobs.update({name: fn}))
+    monkeypatch.setattr(sync, 'add_scheduler_job', lambda name, fn, trigger, **options: jobs.update({name: (fn, trigger, options)}))
     monkeypatch.setattr(sync.scheduler, 'start', lambda: None)
     monkeypatch.setattr(sync, 'run_startup_report_catchups', lambda: None)
-    run = Mock(side_effect=[{'status': 'error'}, {'created': 1}])
-    monkeypatch.setattr(sync.yandex_requests, 'run', run)
+    calls = []
+
+    def run(**options):
+        calls.append(options)
+        return {'created': 1} if options.get('import_only') else {'status': 'error'}
+
     def locked(name, fn, scope):
         assert (name, scope) == ('yandex_mail_sync', 'yandex_mail')
         return fn()
-    monkeypatch.setattr(sync, 'run_locked_sync_job', locked)
 
+    monkeypatch.setattr(sync.yandex_requests, 'run', run)
+    monkeypatch.setattr(sync.yandex_requests.summary_index, 'run', lambda: calls.append('index'))
+    monkeypatch.setattr(sync, 'run_locked_sync_job', locked)
     sync.start_scheduler()
 
-    assert {name for name in jobs if name.startswith('yandex_mail')} == {'yandex_mail_sync'}
-    assert jobs['yandex_mail_sync']() == {'created': 1}
-    assert [call.kwargs for call in run.call_args_list] == [{'replies_only': True}, {'import_only': True}]
+    assert 'summary_mail_index' not in jobs
+    job, trigger, options = jobs['yandex_mail_sync']
+    assert options == {'misfire_grace_time': 1}
+    assert sync_run_times(trigger) == ['10:05:00', '10:20:00', '10:35:00', '10:55:00', '11:05:00']
+    assert job() == {'created': 1}
+    assert calls == [{'replies_only': True}, {'import_only': True}, 'index']
 
 
 def test_two_incontrol_ids_for_same_board_are_imported_after_each_other(sync, monkeypatch):

@@ -6102,7 +6102,7 @@ def checkpoints():
     
 
 # -------------ТРИГГЕРЫ--------------------------------------------------------------------------------------------
-def add_scheduler_job(job_id, func, trigger):
+def add_scheduler_job(job_id, func, trigger, *, misfire_grace_time=1800):
     scheduler.add_job(
         func,
         trigger,
@@ -6110,7 +6110,7 @@ def add_scheduler_job(job_id, func, trigger):
         replace_existing=True,
         max_instances=1,
         coalesce=True,
-        misfire_grace_time=1800
+        misfire_grace_time=misfire_grace_time
     )
 
 
@@ -6158,7 +6158,7 @@ def start_scheduler():
     register_ktg_scheduler_jobs(add_scheduler_job, CronTrigger)
 
     incontrol_integration.register_scheduler_jobs(add_scheduler_job)
-    yandex_requests.register_scheduler_jobs(add_scheduler_job, run_locked_sync_job, minute='*/15')
+    yandex_requests.register_scheduler_jobs(add_scheduler_job, run_locked_sync_job)
 
     scheduler.start()
     application.logger.info(f"Scheduler started in pid={os.getpid()} with jobs={len(scheduler.get_jobs())}")

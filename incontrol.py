@@ -2953,20 +2953,23 @@ class IncontrolIntegration:
         """Запустить обход под общей блокировкой импорта и кеша InControl."""
         return self.run_locked_job(job_name, job_func, 'incontrol_sync')
 
+    def _run_scheduled_sync(self):
+        """Импортировать заявки. Дважды в час обновить значки InControl после импорта."""
+        refresh_cache = datetime.now(MOSCOW_TZ).minute in (0, 30)
+        result = self.create_tasks_from_incontrol()
+        if refresh_cache:
+            self.refresh_incontrol_statuses()
+        return result
+
     def register_scheduler_jobs(self, add_job):
-        """Запланировать раздельные обходы кеша и новых заявок."""
-        if not self.enabled:
-            return
-        add_job(
-            'refresh_incontrol_statuses',
-            lambda: self.run_job_once('refresh_incontrol_statuses', self.refresh_incontrol_statuses),
-            CronTrigger(minute='7,37', timezone=MOSCOW_TZ),
-        )
-        add_job(
-            'create_tasks_from_incontrol',
-            lambda: self.run_job_once('create_tasks_from_incontrol', self.create_tasks_from_incontrol),
-            CronTrigger(minute='*/15', timezone=MOSCOW_TZ),
-        )
+        """Начинать синхронизацию в четверти часа по московскому времени."""
+        if self.enabled:
+            add_job(
+                'create_tasks_from_incontrol',
+                lambda: self.run_job_once('create_tasks_from_incontrol', self._run_scheduled_sync),
+                CronTrigger(minute='0,15,30,45', second=0, timezone=MOSCOW_TZ),
+                misfire_grace_time=1,
+            )
 
     def get_incontrol_boards(self, boards):
         """Выбрать борта с открытыми заявками для значка в списке ремонтов."""
