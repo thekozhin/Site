@@ -1,13 +1,14 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ru">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <script src="{{ url_for('static', filename='js/csrf-refresh.js', v='1') }}" data-refresh-url="{{ url_for('csrf_token_refresh') }}" defer></script>
-    <link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v='incontrol-pending-1') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v='golos-1') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/repair-journal.css', v='local-20') }}">
     <link rel="icon" href="{{ url_for('static', filename='img/logo.png') }}" type="image/png">
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
@@ -45,24 +46,25 @@
     <title>{% block title %}{% endblock %}</title>
     {% block page_styles %}{% endblock %}
 </head>
-<body>
-<div class="container">
-    <header class="p-3 text-bg-white">
-        <div class="container">
-            <div class="d-flex flex-wrap align-items-center justify-content-center justify-content-lg-start">
+<body class="setrans-design section-{{ request.endpoint or 'default' }}">
+<div class="site-shell">
+    <header class="site-header">
+            <div class="site-header-inner">
+                <div class="site-nav-bar">
                 <a href="{{ url_for('index', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
-                   class="d-flex align-items-center mb-2 mb-lg-0 text-white text-decoration-none me-auto"
-                   style="margin-left: -15px;">
-                    <img class="header__img" src="{{ url_for('static', filename='img/law.png') }}"
-                         alt="law" style="height: 55px; width: auto;">
+                   class="site-brand text-decoration-none">
+                    <img class="site-brand-mark" src="{{ url_for('static', filename='img/setrans-bus-gear.png') }}"
+                         alt="" width="48" height="33">
+                    <span>СЭТранс</span>
                 </a>
                 {% if current_user.is_authenticated %}
+                    <ul class="nav site-nav">
                     {% if current_user.company in ['Сетранс'] %}
-                        <ul class="nav col-12 col-lg-auto me-lg-auto mb-2 justify-content-center mb-md-0">
                         <li>
                             <a href="{{ url_for('index', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
                                class="nav-link px-2 {{ 'text-primary' if request.endpoint == 'index' else 'link-secondary' }}">В
                                 ремонте</a>
+                        </li>
                         <li><a href="{{ url_for('about') }}"
                                class="nav-link px-2 {{ 'text-primary' if request.endpoint == 'about' else 'link-secondary' }}">Готовые</a>
                         <li class="nav-item dropdown">
@@ -82,25 +84,23 @@
                         <li><a href="{{ url_for('reports') }}"
                                class="nav-link px-2 {{ 'text-primary' if request.endpoint == 'reports' else 'link-secondary' }}">Отчёты</a>
                         </li>
-                        <li><a href="{{ url_for('eto') }}"
-                               class="nav-link px-2 {{ 'text-primary' if request.endpoint == 'eto' else 'link-secondary' }}">ЕТО</a>
-                        </li>
-                        <!--                     <li><a href="{{ url_for('so') }}" class="nav-link px-2 {{ 'text-primary' if request.endpoint == 'so' else 'link-secondary' }}">СО</a></li>
- -->                    {% endif %}
+                    {% endif %}
 
 
 
                 <li class="nav-item dropdown">
-                    <a class="nav-link px-2 dropdown-toggle {{ 'text-primary' if request.endpoint in ['evacuation'] else 'link-secondary' }}"
-                       href="#" id="vehiclesDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                    <a class="nav-link px-2 dropdown-toggle {{ 'text-primary' if request.endpoint in ['evacuation', 'reports_ktg', 'dashboard', 'summary_reconciliation', 'to_schedule'] else 'link-secondary' }}"
+                       href="#" id="infoDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
                         Инфо
                     </a>
-                    <ul class="dropdown-menu" aria-labelledby="vehiclesDropdown">
+                    <ul class="dropdown-menu" aria-labelledby="infoDropdown">
                         {% if current_user.is_authenticated %}
                             <li><a class="dropdown-item {{ 'active' if request.endpoint == 'evacuation' else '' }}"
                                    href="{{ url_for('evacuation') }}">Эвакуация</a></li>
                             <li><a class="dropdown-item {{ 'active' if request.endpoint == 'reports_ktg' else '' }}"
                                    href="{{ url_for('reports_ktg') }}">КТГ</a></li>
+                            <li><a class="dropdown-item {{ 'active' if request.endpoint == 'dashboard' else '' }}"
+                                   href="{{ url_for('dashboard') }}">КТГ и машины в ремонте</a></li>
                             <li><a class="dropdown-item {{ 'active' if request.endpoint == 'summary_reconciliation' else '' }}"
                                    href="{{ url_for('summary_reconciliation') }}">Сверка</a></li>
                         {% endif %}
@@ -195,8 +195,9 @@
                 </ul>
                 {% endif %}
 
+                <div class="site-tools">
                 {% if current_user.is_authenticated %}
-                    <div class="dropdown me-2">
+                    <div class="dropdown site-park">
                         <button class="btn btn-outline-secondary dropdown-toggle" type="button" id="parkDropdown"
                                 data-bs-toggle="dropdown" aria-expanded="false">
                             {{ session.get('selected_park', 'Выберите парк') }}
@@ -218,39 +219,33 @@
                         </ul>
                     </div>
 
-                    {% if current_user.company in ['Сетранс'] %}
-                        <div class="text-end">
-                            <button type="button" class="btn btn-primary me-2" data-bs-toggle="modal"
-                                    data-bs-target="#addTaskModal">Добавить
-                            </button>
-                        </div>
-                    {% endif %}
+                    <form class="site-search" role="search" method="GET" action="{{ url_for('about') }}">
+                        <input type="search" class="form-control form-control-dark" name="search"
+                               {% if request.endpoint == 'index' %}id="repairSearch"{% endif %}
+                               placeholder="Поиск по борту" aria-label="Поиск по борту или неисправности"
+                               value="{{ search_term | default('') }}">
+                    </form>
                 {% endif %}
 
-                <form class="col-12 col-lg-auto mb-3 mb-lg-0 me-lg-2" role="search" method="GET"
-                      action="{{ url_for('about') }}">
-                    <input type="search" class="form-control form-control-dark text-bg-white" name="search"
-                           placeholder="Поиск..." aria-label="Search" value="{{ search_term | default('') }}">
-                </form>
-
-                <div class="text-end">
+                <div class="site-account">
                     {% if current_user.is_authenticated %}
                         <form action="{{ url_for('logout') }}" method="GET" style="display:inline;">
                             <button type="submit"
-                                    class="btn btn-outline-orange me-2">{{ current_user.full_name }}</button>
+                                    class="btn site-account-name" title="Выйти">{{ current_user.full_name }}</button>
                         </form>
-                        <a href="{{ url_for('incontrol_settings') }}" class="btn btn-outline-secondary"
-                           title="Настройки аккаунта и закрытия заявок" aria-label="Настройки аккаунта и закрытия заявок">
+                        <a href="{{ url_for('incontrol_settings') }}" class="btn btn-outline-secondary site-settings"
+                           title="Настройки аккаунта и закрытия заявок" aria-label="Настройки">
                             <i class="bi bi-gear" aria-hidden="true"></i>
                         </a>
                     {% else %}
-                        <button type="button" class="btn btn-outline-orange me-2" data-bs-toggle="modal"
+                        <button type="button" class="btn btn-primary site-login" data-bs-toggle="modal"
                                 data-bs-target="#loginModal">Войти
                         </button>
                     {% endif %}
                 </div>
+                </div>
+                </div>
             </div>
-        </div>
     </header>
 
     <!-- Включаем модальное окно входа -->
@@ -351,7 +346,17 @@
     {% endif %}
 
 
-    {% block body %}{% endblock %}
+    <main class="site-content">
+        {% set info_pages = [('summary_reconciliation', 'Сверка'), ('dashboard', 'КТГ'), ('to_schedule', 'График ТО'), ('evacuation', 'Эвакуация')] %}
+        {% if current_user.is_authenticated and (request.endpoint in (info_pages | map(attribute=0) | list) or request.endpoint == 'reports_ktg') %}
+            <nav class="site-info-nav" aria-label="Разделы Инфо">
+                {% for endpoint, label in info_pages %}
+                    <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>
+                {% endfor %}
+            </nav>
+        {% endif %}
+        {% block body %}{% endblock %}
+    </main>
 </div>
 
 {% if current_user.is_authenticated %}

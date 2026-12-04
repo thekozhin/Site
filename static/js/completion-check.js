@@ -40,6 +40,44 @@ window.CompletionCheckController = class CompletionCheckController {
         submit.classList.toggle('btn-danger', mode === 'reject');
     }
 
+    async showIncontrolPreview(mode) {
+        const preview = document.getElementById('incontrolPreview');
+        preview.hidden = mode !== 'complete' || !this.options.required;
+        if (preview.hidden || this.previewLoaded || this.previewLoading) return;
+
+        this.previewLoading = true;
+        preview.textContent = 'Проверяем борт в InControl…';
+        try {
+            const {applications} = await this.request(this.options.previewUrl, 'GET', 60000);
+            preview.textContent = applications.length ? '' : 'Заявки в InControl не найдено';
+            for (const application of applications) {
+                const heading = document.createElement('div');
+                heading.className = 'fw-semibold';
+                heading.textContent = `Заявка InControl №${application.id}`;
+                preview.append(heading);
+                const list = document.createElement('ul');
+                list.className = 'mb-2';
+                for (const description of application.children) {
+                    const item = document.createElement('li');
+                    item.textContent = description;
+                    list.append(item);
+                }
+                if (list.childElementCount) preview.append(list);
+            }
+            this.previewLoaded = true;
+        } catch {
+            preview.textContent = 'Не удалось проверить InControl. ';
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'btn btn-link btn-sm p-0';
+            retry.textContent = 'Повторить';
+            retry.addEventListener('click', () => this.showIncontrolPreview('complete'));
+            preview.append(retry);
+        } finally {
+            this.previewLoading = false;
+        }
+    }
+
     shouldRejectCompletedWork(value) {
         const text = value.toLowerCase();
         const reasons = ['борт на линии', 'на линии', 'не предоставлен', 'не подан', 'линия', 'убыл на линию'];
@@ -93,9 +131,9 @@ window.CompletionCheckController = class CompletionCheckController {
         new bootstrap.Toast(toastElement, {delay: 4000}).show();
     }
 
-    async request(url, method = 'GET') {
+    async request(url, method = 'GET', timeout = 10000) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 10000);
+        const timer = setTimeout(() => controller.abort(), timeout);
         try {
             const response = await fetch(url, {
                 method, credentials: 'same-origin', cache: 'no-store',

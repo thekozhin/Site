@@ -1,6 +1,5 @@
 .repair-closure {
     color: #192637;
-    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 .repair-closure-card {
@@ -15,7 +14,6 @@
     border-inline-start: 3px solid #234d82;
     background: #edf5ff;
     color: #192637;
-    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 .repair-note-meta {

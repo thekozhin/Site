@@ -72,7 +72,7 @@ window.IncontrolPlan = class IncontrolPlan {
             const card=document.createElement('div');card.className='mb-3';
             const row=document.createElement('div');row.className='d-flex flex-wrap align-items-start justify-content-between gap-2 mb-1';
             const title=document.createElement('div');title.className='fw-semibold';title.textContent=`- ${item.title}`;title.title=`Связанная задача №${item.id}`;
-            const buttons=document.createElement('div');buttons.className='btn-group btn-group-sm';buttons.setAttribute('role','group');buttons.setAttribute('aria-label',`Результат задачи ${item.id}`);
+            const buttons=document.createElement('div');buttons.className='btn-group btn-group-sm ms-auto flex-shrink-0';buttons.setAttribute('role','group');buttons.setAttribute('aria-label',`Результат задачи ${item.id}`);
             const area=document.createElement('textarea');area.className='form-control';area.rows=2;area.maxLength=10000;
             area.setAttribute('aria-label',`Работы или причина отклонения задачи ${item.id}`);
             area.placeholder='';area.value=prior?.work || item.existing_work || '';

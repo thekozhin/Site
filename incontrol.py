@@ -1523,7 +1523,7 @@ def validate_blanket_rejection(plan, fresh):
         raise RejectionError('Среди связанных задач есть выполненные. Отклонение основной требует ручной сверки в InControl.')
 
 
-def read_children(flow):
+def read_children(flow, *, allow_empty=False):
     """Прочитать связанные задачи, проверяя обратные ссылки, этапы и поля услуг."""
     main=flow.task(flow.state['remote_id'])
     ids=[]
@@ -1534,7 +1534,7 @@ def read_children(flow):
                 raise RejectionError('Неизвестный формат связей InControl.')
             ids.extend(value)
     ids=sorted(set(ids))
-    if not ids or len(ids)>25 or main['id'] in ids:
+    if (not ids and not allow_empty) or len(ids)>25 or main['id'] in ids:
         raise RejectionError('Связанные задачи требуют ручной проверки.')
     result=[]
     for tid in ids:
@@ -2936,6 +2936,10 @@ class IncontrolIntegration:
         application.context_processor(self.completion_options)
         application.add_template_filter(plain_completed_work, 'completed_work_text')
         application.add_url_rule('/debug_incontrol_tasks', 'debug_incontrol_tasks', self.debug_incontrol_tasks)
+        application.add_url_rule(
+            '/complete_task/<int:task_id>/incontrol-preview', 'preview_completion_incontrol',
+            login_required(self.preview_completion_incontrol), methods=['GET'],
+        )
 
     def completion_options(self):
         """Передать шаблонам настройки проверки и приостановки."""
@@ -3484,3 +3488,30 @@ class IncontrolIntegration:
         client.debug_task_by_id(19311705)
 
         return 'Проверка выполнена. Смотри консоль Flask.'
+
+    def preview_completion_incontrol(self, task_id):
+        """Получить список основных и связанных задач при открытии формы."""
+        task = self.checks._task_for_user(task_id)
+        if task.status != 'in_repair' or not self.checks.required(task):
+            return jsonify(message='Проверка для этой заявки недоступна.'), 409
+        board, park = task.board_number, task.park
+        work_name = closure_work_name(task)
+        self.db.session.remove()
+        client = self._make_incontrol_client(timeout=25, interactive=True)
+        try:
+            client.authenticate()
+            main_tasks = find_matching_main_tasks(client, board, park, work_name)
+            flow = RejectionFlow(client, {'board': board, 'park': park}, lambda _: None)
+            applications = []
+            for main in main_tasks:
+                flow.state['remote_id'] = main['id']
+                _, children = read_children(flow, allow_empty=True)
+                applications.append({'id': main['id'], 'children': [item['title'] for item in children]})
+        except (IncontrolError, RejectionError, requests.RequestException) as exc:
+            self.application.logger.warning('incontrol24: проверка при открытии формы, борт=%s, ошибка=%s', board, type(exc).__name__)
+            return jsonify(message='Не удалось загрузить связанные задачи InControl. Повторите проверку.'), 502
+        finally:
+            client.session.close()
+        response = jsonify(applications=applications)
+        response.headers['Cache-Control'] = 'no-store'
+        return response

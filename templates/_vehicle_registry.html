@@ -1,0 +1,119 @@
+{% macro vehicle_sort(column, label) %}
+    <a class="journal-sort" href="{{ url_for(request.endpoint, park=park_filter, sort_by=column, order='desc' if sort_by == column and order == 'asc' else 'asc') }}">
+        {{ label }}
+        {% if sort_by == column %}<span aria-hidden="true">{{ '▲' if order == 'asc' else '▼' }}</span>{% endif %}
+    </a>
+{% endmacro %}
+
+{% if current_user.is_authenticated and current_user.company == 'Сетранс' %}
+    {% set park_filter = request.args.get('park') or ((selected_park if electric else 'all') or 'all') %}
+    <section class="journal-page">
+        <header class="journal-toolbar vehicle-toolbar">
+            <h1 class="section-title">{{ 'Электробусы' if electric else 'Автобусы' }}</h1>
+            <div class="journal-actions">
+                <form method="get" action="{{ url_for(request.endpoint) }}">
+                    <input type="hidden" name="sort_by" value="{{ sort_by }}">
+                    <input type="hidden" name="order" value="{{ order }}">
+                    <select name="park" class="form-select form-select-sm vehicle-park-select" aria-label="Парк" onchange="this.form.submit()">
+                        <option value="all" {{ 'selected' if park_filter == 'all' else '' }}>Все парки</option>
+                        {% for park in ['1 парк', '14 парк', '18 парк', 'Красная Пахра'] %}
+                            <option value="{{ park }}" {{ 'selected' if park_filter == park else '' }}>{{ park }}</option>
+                        {% endfor %}
+                    </select>
+                </form>
+
+                {% if electric %}
+                    <form id="uploadForm" method="post" action="{{ url_for('upload_elbuses') }}"
+                          enctype="multipart/form-data" class="journal-actions">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="file" name="file" class="form-control form-control-sm vehicle-upload"
+                               accept=".xlsx,.xls" aria-label="Excel-файл с электробусами" required>
+                        <button type="submit" class="btn btn-sm btn-outline-primary" id="uploadBtn">Загрузить ТС</button>
+                    </form>
+                {% endif %}
+
+                <a class="btn btn-sm btn-primary" href="{{ url_for('add_elcar' if electric else 'add_car') }}">Добавить ТС</a>
+            </div>
+        </header>
+
+        <div class="table-responsive">
+            <table class="journal-table vehicle-table">
+                <colgroup><col class="vehicle-identity-col"><col class="vehicle-year-col"><col class="vehicle-park-col">
+                    <col class="vehicle-contract-col"><col><col class="vehicle-actions-col"></colgroup>
+                <thead>
+                    <tr>
+                        <th scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort_by == 'bort' else 'none' }}">{{ vehicle_sort('bort', 'Борт · VIN · Госномер') }}</th>
+                        <th scope="col">Год</th>
+                        <th scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort_by == 'location' else 'none' }}">{{ vehicle_sort('location', 'Парк') }}</th>
+                        <th scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort_by == 'contract' else 'none' }}">{{ vehicle_sort('contract', 'Контракт') }}</th>
+                        <th scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort_by == 'comments' else 'none' }}">{{ vehicle_sort('comments', 'Комментарий') }}</th>
+                        <th scope="col"><span class="visually-hidden">Действия</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for car in vehicles %}
+                        {% set edit_url = url_for('edit_elcar', elcar_id=car.id) if electric else url_for('edit_car', car_id=car.id) %}
+                        {% set delete_url = url_for('delete_elcar', elcar_id=car.id) if electric else url_for('delete_car', car_id=car.id) %}
+                        <tr data-vehicle-row>
+                            <td>
+                                <div class="archive-vehicle-meta vehicle-identity">
+                                    <a class="journal-board-number" href="{{ edit_url }}" title="Редактировать ТС">{{ car.bort or '—' }}</a>
+                                    {% if car.vin %}<span title="VIN: {{ car.vin }}">{{ car.vin }}</span>{% endif %}
+                                    {% if car.gos_number %}<span title="Госномер: {{ car.gos_number }}">{{ car.gos_number }}</span>{% endif %}
+                                </div>
+                            </td>
+                            <td>{{ car.year | nonone }}</td>
+                            <td>{{ car.location | nonone }}</td>
+                            <td>{{ car.contract | nonone }}</td>
+                            <td class="text-break">{{ car.comments | nonone }}</td>
+                            <td>
+                                <div class="journal-row-actions">
+                                    <a class="btn btn-sm btn-outline-primary" href="{{ edit_url }}"
+                                       title="Редактировать" aria-label="Редактировать ТС {{ car.bort }}">
+                                        <i class="bi bi-pencil" aria-hidden="true"></i>
+                                    </a>
+                                    <a class="btn btn-sm btn-outline-danger" href="{{ delete_url }}" onclick="return confirm('Удалить запись?')"
+                                       title="Удалить" aria-label="Удалить ТС {{ car.bort }}">
+                                        <i class="bi bi-trash" aria-hidden="true"></i>
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    <tr id="vehicleEmpty" {{ 'hidden' if vehicles else '' }}><td colspan="6" class="text-muted">Транспорт не найден</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const siteHeader = document.querySelector('.site-header');
+            const vehicleToolbar = document.querySelector('.vehicle-toolbar');
+            const positionToolbar = () => {
+                vehicleToolbar.style.setProperty('--vehicle-toolbar-top', siteHeader.getBoundingClientRect().height + 'px');
+            };
+            positionToolbar();
+            new ResizeObserver(positionToolbar).observe(siteHeader);
+
+            const search = document.querySelector('.site-search input');
+            const rows = [...document.querySelectorAll('[data-vehicle-row]')];
+            const empty = document.getElementById('vehicleEmpty');
+
+            search?.addEventListener('input', () => {
+                const term = search.value.trim().toLowerCase();
+                rows.forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(term); });
+                empty.hidden = rows.some(row => !row.hidden);
+            });
+
+            const uploadForm = document.getElementById('uploadForm');
+            uploadForm?.addEventListener('submit', () => {
+                const button = document.getElementById('uploadBtn');
+                button.disabled = true;
+                button.textContent = 'Загрузка…';
+            });
+        });
+    </script>
+{% elif current_user.is_authenticated %}
+    <div class="journal-page alert alert-danger" role="alert">У вас нет доступа к этой странице.</div>
+{% endif %}

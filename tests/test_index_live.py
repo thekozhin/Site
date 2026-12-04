@@ -1,4 +1,7 @@
 """Частичное обновление не меняет сессию и не забирает flash/формы."""
+import re
+from datetime import timedelta
+
 import pytest
 
 from incontrol import incontrol_now
@@ -31,8 +34,11 @@ def refresh(client, query=''):
 def test_full_page_has_persistent_forms_and_refresh_containers(index_client):
     _, client, _ = index_client
     html = client.get('/').get_data(as_text=True)
-    for element in ['indexLiveView', 'indexCounters', 'indexContractCounters', 'taskList', 'commentModal', 'ozchModal']:
+    for element in ['indexLiveView', 'indexCounters', 'taskList', 'commentModal', 'ozchModal']:
         assert f'id="{element}"' in html
+    header = html.split('<header class="site-header">', 1)[1].split('</header>', 1)[0]
+    assert 'id="repairSearch"' in header and 'id="parkDropdown"' in header
+    assert 'id="indexContractCounters"' not in html and 'data-repair-filter=' not in html
     assert 'js/index-live.js' in html
     assert '}, 300000)' not in html
 
@@ -45,13 +51,32 @@ def test_partial_returns_only_current_park_and_no_forms(index_client):
     assert data['park'] == '14 парк'
     assert '164076' in data['tasks_html']
     assert '100001' not in data['tasks_html']
-    assert 'Всего заявок: 2' in data['counters_html']
+    assert re.search(r'Всего заявок</span>\s*<div class="shift-values">\s*<strong>2</strong>', data['counters_html'])
     assert '<form' not in data['tasks_html']
     assert '<script' not in data['tasks_html']
     assert 'commentModal' not in data['tasks_html']
     assert 'no-store' in response.headers['Cache-Control']
     assert 'X-Index-Refresh' in response.headers['Vary']
     assert 'Set-Cookie' not in response.headers
+
+
+def test_arrival_dates_follow_the_moscow_calendar_day(index_client):
+    mod, client, _ = index_client
+    today = incontrol_now().replace(hour=12, minute=15, second=0, microsecond=0)
+    yesterday = today - timedelta(days=1)
+    earlier = today - timedelta(days=3)
+    mod.Task.query.filter_by(board_number='164076').one().created_at = today
+    mod.Task.query.filter_by(board_number='164077').one().created_at = yesterday
+    mod.db.session.add(mod.Task(
+        board_number='164078', park='14 парк', description='Проверка', status='in_repair',
+        tag='in_work', created_at=earlier,
+    ))
+    mod.db.session.commit()
+
+    html = refresh(client).get_json()['tasks_html']
+    assert 'Сегодня, 12:15' in html
+    assert 'Вчера, 12:15' in html
+    assert re.search(r'>\s*' + re.escape(earlier.strftime('%d.%m.%y %H:%M')) + r'\s*</time>', html)
 
 
 def test_refresh_keeps_flash_and_saved_sort_settings(index_client):
@@ -82,8 +107,8 @@ def test_new_and_completed_tasks_update_list_and_counters(index_client):
     data = refresh(client).get_json()
     assert '164076' not in data['tasks_html']
     assert '164088' in data['tasks_html']
-    assert 'Всего заявок: 2' in data['counters_html']
-    assert 'Закрытых 1' in data['counters_html']
+    assert re.search(r'Всего заявок</span>\s*<div class="shift-values">\s*<strong>2</strong>', data['counters_html'])
+    assert 'Закрытых</span><strong>1</strong>' in data['counters_html']
 
 
 def test_refresh_respects_explicit_sort(index_client):
@@ -92,13 +117,34 @@ def test_refresh_respects_explicit_sort(index_client):
     assert html.index('164077') < html.index('164076')
 
 
+def test_sort_headings_toggle_visible_status_and_event(index_client):
+    mod, client, _ = index_client
+    work = mod.Task.query.filter_by(board_number='164076').one()
+    waiting = mod.Task.query.filter_by(board_number='164077').one()
+    work.tag, work.event_type = 'in_work', 'сход'
+    waiting.event_type = 'выезд'
+    mod.db.session.commit()
+
+    html = client.get('/').text
+    assert 'sortDropdown' not in html
+    for column in ('board_number', 'tag', 'event_type', 'created_at'):
+        assert f'sort_by={column}&amp;order=asc' in html
+
+    for column in ('tag', 'event_type'):
+        asc = client.get(f'/?sort_by={column}&order=asc').text
+        assert f'sort_by={column}&amp;order=desc' in asc
+        assert asc.index('164077') < asc.index('164076')
+        desc = refresh(client, f'?sort_by={column}&order=desc').get_json()['tasks_html']
+        assert desc.index('164076') < desc.index('164077')
+
+
 def test_empty_list_is_a_valid_refresh(index_client):
     mod, client, _ = index_client
     mod.Task.query.filter_by(park='14 парк').update({'status': 'completed'})
     mod.db.session.commit()
     data = refresh(client).get_json()
     assert 'data-task-id=' not in data['tasks_html']
-    assert 'Всего заявок: 0' in data['counters_html']
+    assert re.search(r'Всего заявок</span>\s*<div class="shift-values">\s*<strong>0</strong>', data['counters_html'])
 
 
 def test_changed_session_park_is_identified_in_response(index_client):

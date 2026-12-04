@@ -1495,7 +1495,7 @@ def index():
     )
 
     # Проверка допустимых значений
-    valid_sort_columns = ['board_number', 'created_at', 'tag']
+    valid_sort_columns = ('board_number', 'created_at', 'tag', 'event_type')
     valid_orders = ['asc', 'desc']
     if sort_by not in valid_sort_columns:
         sort_by = 'board_number'
@@ -1506,21 +1506,14 @@ def index():
     if not is_refresh:
         session['sort_by'] = sort_by
         session['order'] = order
+        if request.args.get('sort_by') in valid_sort_columns:
+            session['index_sort_selected'] = True
 
-    if sort_by == 'tag':
-        tag_priority = case(
-            (Task.tag == 'in_work', 0),
-            (Task.tag == 'waiting', 1),
-            (Task.tag == 'to', 2),
-            (Task.tag == 'ozch', 3),
-            else_=99
-        )
-        tasks = query.order_by(tag_priority.asc(), Task.board_number.asc()).all()
-    else:
-        valid_cols = ['board_number', 'created_at']
-        col = getattr(Task, sort_by if sort_by in valid_cols else 'board_number')
-        direction = col.desc() if order == 'desc' else col.asc()
-        tasks = query.order_by(direction, Task.board_number.asc()).all()
+    sort_column = case(TAG_CHOICES, value=Task.tag, else_='') if sort_by == 'tag' else getattr(Task, sort_by)
+    if sort_by == 'event_type':
+        query = query.order_by(case((or_(Task.event_type.is_(None), Task.event_type == ''), 1), else_=0))
+    direction = sort_column.desc() if order == 'desc' else sort_column.asc()
+    tasks = query.order_by(direction, Task.board_number.asc(), Task.id.asc()).all()
 
     # 6. Подчет в работе(учитывает все)
     counted_tasks = [t for t in tasks]
@@ -1690,6 +1683,10 @@ def index():
 
     context = dict(
         index_sort_by=sort_by, index_sort_order=order,
+        index_sort_active=session.get('index_sort_selected', False),
+        search_term=request.args.get('search', ''),
+        index_today=now.strftime('%Y-%m-%d'),
+        index_yesterday=(now - timedelta(days=1)).strftime('%Y-%m-%d'),
         tasks=tasks,
         ktg_park=ktg_park,
         cars=cars_data,
@@ -6161,7 +6158,7 @@ def start_scheduler():
     register_ktg_scheduler_jobs(add_scheduler_job, CronTrigger)
 
     incontrol_integration.register_scheduler_jobs(add_scheduler_job)
-    yandex_requests.register_scheduler_jobs(add_scheduler_job, run_locked_sync_job)
+    yandex_requests.register_scheduler_jobs(add_scheduler_job, run_locked_sync_job, minute='*/15')
 
     scheduler.start()
     application.logger.info(f"Scheduler started in pid={os.getpid()} with jobs={len(scheduler.get_jobs())}")

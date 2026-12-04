@@ -4,7 +4,7 @@
 
 {% block body %}
 <div class="container my-4" style="max-width: 850px">
-    <h1 class="h3 mb-1">Сверка сводки</h1>
+    <h1 class="section-title">Сверка сводки</h1>
     <p class="text-muted mb-4">{{ park }}</p>
     <form id="summary-form" method="post" enctype="multipart/form-data" class="mb-4">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

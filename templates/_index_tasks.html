@@ -1,79 +1,14 @@
 {% for task in tasks %}
-                        <div data-task-id="{{ task.id }}" class="list-group-item {% if elcars.get(task.board_number) == 'МГТ0019-25' and selected_park == 'Красная Пахра' %}highlight-green{% endif %}">
-                            <div class="d-flex justify-content-between align-items-center">
-                                <div class="flex-grow-1">
-                                    <h5 class="mb-1 d-flex align-items-center" style="gap: 8px;">
-                                        {#                                       <a href="https://setrans.online/about?search={{ task.board_number }}"#}
-                                        {#                                          class="text-decoration-none board-link"#}
-                                        {#                                          data-board-number="{{ task.board_number }}"#}
-                                        {#                                          style="color: inherit; font-weight: inherit;">#}
-                                        {#                                           {{ task.board_number }}#}
-                                        {#                                        </a>#}
-
+                        <div data-task-id="{{ task.id }}"
+                             class="list-group-item repair-row {% if elcars.get(task.board_number) == 'МГТ0019-25' and selected_park == 'Красная Пахра' %}highlight-green{% endif %}">
+                            <div class="repair-row-layout">
+                                <div class="repair-summary">
+                                    <h5 class="repair-board">
                                         <a href="https://setrans.online/about?search={{ task.board_number }}"
                                            class="text-decoration-none"
                                            style="color: inherit; font-weight: inherit;">
                                             {{ task.board_number }}
                                         </a>
-
-                                        {% if task.board_number in cars %}
-                                            {% if cars[task.board_number] == "МГТ0105-21" %}
-                                                <span class="contract-badge badge-1"
-                                                      style="display: inline-flex; align-items: center; justify-content: center;"
-                                                      title="Контракт: МГТ0105-21">8</span>
-                                            {% elif cars[task.board_number] == "216644" %}
-                                                <span class="contract-badge badge-2"
-                                                      style="display: inline-flex; align-items: center; justify-content: center;"
-                                                      title="Контракт: 216644">2</span>
-                                            {% elif cars[task.board_number] == "222150" %}
-                                                <span class="contract-badge badge-3"
-                                                      style="display: inline-flex; align-items: center; justify-content: center;"
-                                                      title="Контракт: 222150">6</span>
-                                            {% elif cars[task.board_number] == "МГТ0223-25" %}
-                                                <span class="contract-badge badge-7"
-                                                      style="display: inline-flex; align-items: center; justify-content: center;"
-                                                      title="Контракт: МГТ0223-25">12</span>
-                                            {% else %}
-                                                <span class="contract-badge badge-unknown"
-                                                      style="display: inline-flex; align-items: center; justify-content: center;"
-                                                      title="Контракт: {{ cars[task.board_number] }}">?</span>
-                                            {% endif %}
-                                        {% elif task.board_number in elcars %}
-                                            {% if elcars[task.board_number] == "МГТ234953-23" %}
-                                                <span class="contract-badge badge-4"
-                                                      style="display: inline-flex; align-items: center; justify-content: center;"
-                                                      title="Электробус: МГТ234953-23">9</span>
-                                            {% elif elcars[task.board_number] == "МГТ0019-25" %}
-                                                <span class="contract-badge badge-5"
-                                                      style="display: inline-flex; align-items: center; justify-content: center;"
-                                                      title="Контракт: МГТ0019-25">11</span>
-                                            {% elif elcars[task.board_number] == "МГТ0107-21" %}
-                                                <span class="contract-badge badge-6"
-                                                      style="display: inline-flex; align-items: center; justify-content: center;"
-                                                      title="Контракт: МГТ0107-21">7</span>
-                                            {% elif elcars[task.board_number] == "МГТ0084-25" %}
-                                                <span class="contract-badge badge-8"
-                                                      style="display: inline-flex; align-items: center; justify-content: center;"
-                                                      title="Контракт: МГТ0084-25">15</span>
-                                            {% else %}
-                                                <span class="contract-badge badge-unknown"
-                                                      style="display: inline-flex; align-items: center; justify-content: center;"
-                                                      title="Контракт не указан">?</span>
-                                            {% endif %}
-                                        {% endif %}
-
-                                        <!-- {% if seasonal_vehicles and task.board_number in seasonal_vehicles %}
-                                            <span class="seasonal-badge" title="Сезонное обслуживание выполнено">
-                                            <i class="bi bi bi-snow"></i>
-                                            </span>
-                                        {% endif %} -->
-
-                                        {% if incontrol_boards and task.board_number in incontrol_boards %}
-                                            <img src="{{ url_for('static', filename='img/incontrol.png') }}"
-                                                 alt="InControl"
-                                                 title="В InControl есть открытая заявка"
-                                                 class="incontrol-badge">
-                                        {% endif %}
 
                                         {% if task.unresolved_returned %}
                                             <i class="bi bi-plus-lg text-danger" role="img"
@@ -82,37 +17,44 @@
                                         {% elif task.stk_returned %}
                                             <span class="badge bg-danger" title="Возвращена в ремонт после проверки СТК" aria-label="Возвращена в ремонт после проверки СТК" style="font-size: 11px; padding: 3px 5px;">СТК</span>
                                         {% endif %}
-                                        <a href="#" class="text-decoration-none comment-option"
-                                           data-task-id="{{ task.id }}"
-                                           title="Добавить/редактировать комментарий">
-                                            <i class="bi bi-chat-square-text"></i>
-                                        </a>
-
-                                        <span class="comment-text" id="comment-text-{{ task.id }}">
-                                            {% if task.comment %}{{ task.comment.replace('\n', ', ') }}{% endif %}
+                                        <span class="repair-board-icons">
+                                            <a href="#" class="text-decoration-none comment-option"
+                                               data-task-id="{{ task.id }}"
+                                               title="Добавить/редактировать комментарий"
+                                               aria-label="Комментарий к борту {{ task.board_number }}">
+                                                <i class="bi bi-chat-square-text" aria-hidden="true"></i>
+                                            </a>
+                                            {% if incontrol_boards and task.board_number in incontrol_boards %}
+                                                <img src="{{ url_for('static', filename='img/incontrol.png') }}"
+                                                     alt="InControl" title="В InControl есть открытая заявка"
+                                                     class="incontrol-badge">
+                                            {% endif %}
                                         </span>
                                     </h5>
 
-                                    <p class="mb-1 text-muted">
+                                    <p class="repair-description">
                                         {{ task.description.replace('\n', ', ') }}
                                         <a href="{{ url_for('edit_description', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
                                            class="ms-2 text-decoration-none"
                                            title="{% if task.id_to or task.repair_classification_tag == 'to' %}Добавить работы к ТО{% else %}Редактировать{% endif %}">
                                             <i class="bi bi-pencil-square"></i>
                                         </a>
+                                        <span class="comment-text" id="comment-text-{{ task.id }}">
+                                            {%- if task.comment -%}{{ task.comment.replace('\n', ', ') }}{%- endif -%}
+                                        </span>
                                     </p>
                                 </div>
 
-                                <div class="d-flex align-items-center">
-                                    <div class="dropdown">
-                                        <button class="btn btn-outline-secondary btn-sm dropdown-toggle py-0"
+                                <div class="repair-controls">
+                                    <div class="dropdown repair-event">
+                                        <button class="btn btn-sm dropdown-toggle repair-event-button"
                                                 type="button"
                                                 id="eventDropdown{{ task.id }}"
                                                 data-bs-toggle="dropdown"
                                                 aria-expanded="false"
-                                                style="font-size: 0.8rem;">
+                                                aria-label="Изменить метку борта {{ task.board_number }}">
                                             <span class="event-label">
-                                                {% if task.event_type == 'Сход' %}
+                                                {% if task.event_type|default('', true)|lower == 'сход' %}
                                                     <span class="text-danger fw-bold"><i
                                                             class="bi bi-exclamation-triangle"></i> Сход</span>
                                                 {% elif task.event_type == 'эвакуация' %}
@@ -167,7 +109,7 @@
                                     </div>
 
                                     {% if task.id_to or task.repair_classification_tag == 'to' %}
-                                        <span title="{{ to_task_notice }}">
+                                        <span class="repair-status" title="{{ to_task_notice }}">
                                             <button class="btn btn-sm tag-pill tag-{{ task.tag }} btn-task-action"
                                                     type="button"
                                                     disabled>
@@ -175,21 +117,22 @@
                                             </button>
                                         </span>
                                     {% else %}
-                                        <div class="dropdown">
+                                        <div class="dropdown repair-status">
                                             <button class="btn btn-sm tag-pill tag-{{ task.tag }} dropdown-toggle btn-task-action"
                                                     type="button"
                                                     id="tagDropdown{{ task.id }}" data-bs-toggle="dropdown"
                                                     aria-expanded="false">
                                                 {{ TAG_CHOICES[task.tag] }}
                                             </button>
-                                            <ul class="dropdown-menu" aria-labelledby="tagDropdown{{ task.id }}">
+                                            <ul class="dropdown-menu repair-status-menu" aria-labelledby="tagDropdown{{ task.id }}">
                                                 {% for value, label in TAG_CHOICES.items() %}
                                                     <li>
-                                                        <button class="dropdown-item d-flex align-items-center tag-option"
+                                                        <button class="dropdown-item tag-option"
                                                                 data-task-id="{{ task.id }}"
                                                                 data-tag="{{ value }}"
+                                                                aria-pressed="{{ 'true' if task.tag == value else 'false' }}"
                                                                 type="button">
-                                                            <span class="tag-pill tag-{{ value }} me-2"></span>
+                                                            <span class="repair-status-dot tag-{{ value }}" aria-hidden="true"></span>
                                                             {{ label }}
                                                         </button>
                                                     </li>
@@ -198,13 +141,24 @@
                                         </div>
                                     {% endif %}
 
-                                    <div class="text-end me-3 text-muted" style="line-height: 1.2;">
-                                        <div class="small fw-bold">{{ task.created_at.strftime('%d.%m.%y') }}</div>
-                                        <div class="small">{{ task.created_at.strftime('%H:%M') }}</div>
-                                    </div>
+                                    {% if task.created_at %}
+                                        {% set submitted_day = format_datetime(task.created_at, '%Y-%m-%d') %}
+                                        <time class="repair-date" datetime="{{ task.created_at.isoformat() }}"
+                                              title="{{ format_datetime(task.created_at) }}">
+                                            {% if submitted_day == index_today %}
+                                                Сегодня, {{ format_datetime(task.created_at, '%H:%M') }}
+                                            {% elif submitted_day == index_yesterday %}
+                                                Вчера, {{ format_datetime(task.created_at, '%H:%M') }}
+                                            {% else %}
+                                                {{ format_datetime(task.created_at) }}
+                                            {% endif %}
+                                        </time>
+                                    {% else %}
+                                        <span class="repair-date">—</span>
+                                    {% endif %}
 
                                     <a href="{{ url_for('complete_task', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
-                                       class="btn btn-success btn-sm task-btn-fixed">
+                                       class="btn btn-sm repair-finish">
                                         Завершить
                                     </a>
                                 </div>

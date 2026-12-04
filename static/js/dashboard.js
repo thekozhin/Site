@@ -1,10 +1,12 @@
-(() => {
+(async () => {
   const status = document.getElementById('dashboardChartStatus');
   if (typeof Chart === 'undefined') {
     status.textContent = 'Не удалось загрузить график. Значения доступны ниже в разделе «Данные графика».';
     return;
   }
   const data = JSON.parse(document.getElementById('dashboardChartData').textContent);
+  await document.fonts?.ready;
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
   new Chart(document.getElementById('dashboardChart'), {
     type: 'line',
     data: { labels: data.labels, datasets: [

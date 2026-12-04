@@ -1,5 +1,9 @@
+:root {
+    --bs-body-font-family: "Golos Text", Arial, sans-serif;
+}
+
 html, body {
-    font-family: 'Jost', sans-serif;
+    font-family: var(--bs-body-font-family);
     font-size: 16px; /* базовый размер */
 }
 

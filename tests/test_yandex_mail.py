@@ -507,6 +507,45 @@ def test_import_distinguishes_repair_numbers_and_skips_replies(app_ctx, caplog):
     assert {task.tag for task in mod.Task.query} == {'waiting'}
 
 
+def test_mismatched_board_gets_one_reply_and_corrected_ticket_can_be_imported(app_ctx, monkeypatch):
+    mod = app_ctx
+    requests = mod.yandex_requests
+    monkeypatch.setenv('YANDEX_MAIL_FOLDERS', '{"14 парк":"INBOX"}')
+    mod.db.session.add_all([mod.Car(bort='162627', location=PARK), mod.Car(bort='162657', location=PARK)])
+    mod.db.session.commit()
+    received = datetime.now(MOSCOW)
+    ticket = 'УА160232806'
+    wrong_id = '<wrong-board@example.org>'
+    messages = {wrong_id: mail_message(wrong_id, ticket, board='162627', sheet_board='162657')}
+    mail = fake_mail(received, messages)
+    corrected_id = '<corrected-board@example.org>'
+    wrong_original = OriginalMail(b'1', wrong_id, received, '162627', 42)
+    mail.unanswered.return_value = [[wrong_original]]
+    args = mail, ADDRESS, {PARK: 'INBOX'}, None
+
+    assert requests.import_requests(*args, apply=False)['invalid'] == 1
+    assert requests.model.query.count() == 0
+    assert requests.import_requests(*args, apply=True)['invalid'] == 1
+    assert mod.Task.query.count() == 0
+    assert requests.model.query.one().task_id is None
+    assert requests.import_requests(*args, apply=True)['duplicate'] == 1
+
+    assert requests.deliver_replies(mail, ADDRESS) == 1
+    reply, = mail.send_reply.call_args.args
+    assert reply.get_content().strip() == 'Заявка не корректная, тема заявки не соответствует гаражному номеру заявки'
+    assert reply['In-Reply-To'] == wrong_id
+    assert reply['Auto-Submitted'] == 'auto-replied'
+    assert requests.model.query.one().reply_state == 'sent'
+    assert requests.deliver_replies(mail, ADDRESS) == 0
+    mail.send_reply.assert_called_once()
+
+    messages[corrected_id] = mail_message(corrected_id, ticket, board='162657')
+    mail.unanswered.return_value = [[OriginalMail(b'2', corrected_id, received, '162657', 42)]]
+    assert requests.import_requests(*args, apply=True)['created'] == 1
+    assert mod.Task.query.one().board_number == '162657'
+    assert requests.model.query.filter_by(ticket_number=ticket).one().task_id is not None
+
+
 @pytest.mark.parametrize('subject', ['162828 Новое', '162828 ДОПОЛНЕНИЕ', '162828'])
 @pytest.mark.parametrize('latest_first', [False, True])
 def test_new_mail_with_board_in_subject_replaces_description_and_gets_its_own_reply(app_ctx, subject, latest_first):

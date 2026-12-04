@@ -5,63 +5,22 @@
 {% block body %}
     {% if current_user.is_authenticated %}
         {% if current_user.company == 'Сетранс' %}
-            <div class="mt-4" id="indexLiveView"
+            <div class="repair-journal" id="indexLiveView"
                  data-refresh-url="{{ url_for('index') }}" data-park="{{ selected_park or '' }}"
                  data-sort-by="{{ index_sort_by }}" data-order="{{ index_sort_order }}"
                  data-csrf-url="{{ url_for('index_csrf_token') }}"
                  data-refresh-interval="300000">
-                <div class="d-flex justify-content-between align-items-center">
-                    <div id="indexCounters">{% include '_index_counters.html' %}</div>
-
-                    <div class="d-flex align-items-center">
-                        <div class="dropdown me-2">
-                            <button class="btn btn-outline-secondary btn-sm dropdown-toggle" type="button"
-                                    id="sortDropdown" data-bs-toggle="dropdown" aria-expanded="false">
-                                {% if session.get('sort_by') == 'tag' %}
-                                    По статусу
-                                {% elif session.get('sort_by') == 'created_at' and session.get('order') == 'desc' %}
-                                    По дате (убыв.)
-                                {% elif session.get('sort_by') == 'created_at' and session.get('order') == 'asc' %}
-                                    По дате (возр.)
-                                {% elif session.get('sort_by') == 'board_number' and session.get('order') == 'desc' %}
-                                    По борту (убыв.)
-                                {% else %}
-                                    По борту (возр.)
-                                {% endif %}
-                            </button>
-                            <ul class="dropdown-menu" aria-labelledby="sortDropdown">
-                                <li>
-                                    <button class="dropdown-item sort-option" data-sort-by="tag" data-order="asc">По
-                                        статусу (В работе первые)
-                                    </button>
-                                </li>
-                                <li>
-                                    <button class="dropdown-item sort-option" data-sort-by="board_number"
-                                            data-order="asc">По бортовому номеру (возрастание)
-                                    </button>
-                                </li>
-                                <li>
-                                    <button class="dropdown-item sort-option" data-sort-by="board_number"
-                                            data-order="desc">По бортовому номеру (убывание)
-                                    </button>
-                                </li>
-                                <li>
-                                    <button class="dropdown-item sort-option" data-sort-by="created_at"
-                                            data-order="asc">По дате создания (возрастание)
-                                    </button>
-                                </li>
-                                <li>
-                                    <button class="dropdown-item sort-option" data-sort-by="created_at"
-                                            data-order="desc">По дате создания (убывание)
-                                    </button>
-                                </li>
-                            </ul>
-                        </div>
+                <div class="repair-page-heading">
+                    <h1 class="section-title">В ремонте</h1>
+                    <div class="repair-tools">
                         <a href="{{ url_for('export_tasks', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
-                           class="btn btn-primary btn-sm me-2">Выгрузить список</a>
+                           class="btn btn-outline-primary btn-sm">Выгрузить список</a>
+                        <button class="btn btn-primary btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#addTaskModal">
+                            Добавить
+                        </button>
                     </div>
                 </div>
-                <div id="indexContractCounters">{% include '_index_contract_counters.html' %}</div>
+                <div id="indexCounters">{% include '_index_counters.html' %}</div>
 
                 <div class="small text-muted mt-2" id="indexRefreshStatus" role="status" aria-live="polite"></div>
 
@@ -144,13 +103,33 @@
                 </div>
 
 
-                <!-- Список задач -->
-                <div class="list-group mt-3" id="taskList">
-                    {% include '_index_tasks.html' %}
-                </div>
+                <section class="repair-table" aria-label="Заявки в ремонте">
+                    {% macro sort_header(column, label, css_class='') %}
+                        {% set active = index_sort_active and index_sort_by == column %}
+                        {% set next_order = 'desc' if active and index_sort_order == 'asc' else 'asc' %}
+                        <a class="repair-sort {{ css_class }}{% if active %} repair-sort-active{% endif %}"
+                           href="{{ url_for('index', sort_by=column, order=next_order, search=search_term or none) }}"
+                           aria-label="{{ label }}{% if active %}, сейчас {{ 'по возрастанию' if index_sort_order == 'asc' else 'по убыванию' }}{% endif %}, сортировать {{ 'по возрастанию' if next_order == 'asc' else 'по убыванию' }}">
+                            {{ label }} <span aria-hidden="true">{{ ('↑' if index_sort_order == 'asc' else '↓') if active else '↕' }}</span>
+                        </a>
+                    {% endmacro %}
+                    <div class="repair-row-layout repair-column-headings" id="repairColumnHeadings">
+                        <div class="repair-summary">{{ sort_header('board_number', 'Борт') }}<span>Причина обращения</span></div>
+                        <div class="repair-controls">
+                            {{ sort_header('tag', 'Статус', 'repair-status') }}
+                            {{ sort_header('event_type', 'Метка', 'repair-event') }}
+                            {{ sort_header('created_at', 'Поступила', 'repair-date') }}
+                            <span class="repair-finish">Действие</span>
+                        </div>
+                    </div>
+                    <div class="list-group" id="taskList">
+                        {% include '_index_tasks.html' %}
+                    </div>
+                    <p class="repair-empty" id="repairEmpty" role="status" hidden>Заявок не найдено.</p>
+                </section>
             </div>
 
-            <script src="{{ url_for('static', filename='js/index-live.js', v='1') }}"></script>
+            <script src="{{ url_for('static', filename='js/index-live.js', v='journal-local-3') }}"></script>
             <script>
                 function onTaskClick(selector, handler) {
                     document.getElementById('taskList').addEventListener('click', function (event) {
@@ -186,21 +165,6 @@
                 }
 
                 document.addEventListener('DOMContentLoaded', function () {
-                    console.log('DOM loaded, initializing sort dropdown');
-
-                    // Обработчик сортировки
-                    document.querySelectorAll('.sort-option').forEach(button => {
-                        button.addEventListener('click', function () {
-                            const sortBy = this.getAttribute('data-sort-by');
-                            const order = this.getAttribute('data-order');
-                            console.log(`Applying sort: sort_by=${sortBy}, order=${order}`);
-                            const url = new URL(window.location.href);
-                            url.searchParams.set('sort_by', sortBy);
-                            url.searchParams.set('order', order);
-                            window.location.href = url.toString();
-                        });
-                    });
-
                     // Проверяем, есть ли борт в списке Сетранс.
                     document.getElementById('addTaskForm')?.addEventListener('submit', function (event) {
                         event.preventDefault();

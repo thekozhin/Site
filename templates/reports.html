@@ -1,105 +1,71 @@
 {% extends "base.html" %}
 
-{% block title %}Отчеты{% endblock %}
+{% block title %}Отчёты{% endblock %}
 
 {% block body %}
     {% set hide_so_blocks = True %}  <!-- Поменять на False чтобы показать Сезонное обслуживание -->
     {% if current_user.is_authenticated %}
         {% if current_user.company == 'Сетранс' %}
-            <div class="container mt-4">
-                <div class="row mt-4">
-                    <!-- Левая колонка -->
-                    <div class="col-md-6">
-                        <!-- Карточка с отчетами -->
-                        <!-- Карточка с отчетами -->
-                        <div class="card mb-4">
-                            <div class="card-header d-flex justify-content-between align-items-center">
-                                <h5>Отчёты</h5>
-                                {#                                {% if current_user.username not in allowed_usernames %}#}
-                                {#                                    <span class="badge bg-secondary">Текущее время: {{ current_time }}</span>#}
-                                {#                                {% endif %}#}
-                            </div>
-                            <div class="card-body">
-                                <div class="list-group">
-                                    <!-- В ИТР на утро (всегда доступен) -->
-                                    <a href="{{ url_for('itr_7') }}" class="list-group-item list-group-item-action">
-                                        В ИТР на утро
-                                    </a>
-                                </div>
-                            </div>
-                        </div>
+            <div class="journal-page mt-4">
+                <h1 class="section-title mb-3">Отчёты</h1>
 
-                        <div class="card mb-4">
-                            <div class="card-header d-flex justify-content-between align-items-center">
-                                <h5>Количество бортов в парках</h5>
-                            </div>
-                            <div class="card-body">
-                                <table class="table table-bordered" id="fleetTable">
-                                    <tbody id="fleetTableBody">
-                                    {% for fleet in fleet_sizes %}
-                                        <tr data-zone='{{ fleet.zone | tojson | safe }}'>
-                                            <td>{{ fleet.location }}</td>
-                                            <td>
-                                                <input type="number" class="form-control form-control-sm fleet-input"
-                                                       value="{{ fleet.count }}" data-location="{{ fleet.location }}"
-                                                       data-id="{{ fleet.id }}">
-                                            </td>
-                                        </tr>
-                                    {% endfor %}
-                                    </tbody>
-                                </table>
-                                {% if current_user.username in allowed_usernames %}
-                                    <button id="saveFleetBtn" class="btn btn-primary mt-3">
-                                        <i class="bi bi-save"></i> Сохранить изменения
-                                    </button>
+                <div class="report-itr">
+                    <a href="{{ url_for('itr_7') }}" class="btn btn-sm btn-outline-primary">В ИТР на утро</a>
+                </div>
+
+                <div class="report-grid">
+                    <section aria-labelledby="fleetReportTitle">
+                        <h2 class="journal-subheading" id="fleetReportTitle">Количество бортов в парках</h2>
+                        <table class="journal-table report-table" id="fleetTable" aria-labelledby="fleetReportTitle">
+                            <thead><tr><th scope="col">Парк</th><th scope="col">Количество</th></tr></thead>
+                            <tbody id="fleetTableBody">
+                                {% for fleet in fleet_sizes %}
+                                    <tr data-zone='{{ fleet.zones | tojson }}'>
+                                        <td>{{ fleet.location }}</td>
+                                        <td>
+                                            <input type="number" class="form-control form-control-sm fleet-input"
+                                                   value="{{ fleet.count }}" data-location="{{ fleet.location }}"
+                                                   data-id="{{ fleet.id }}" aria-label="Количество бортов: {{ fleet.location }}">
+                                        </td>
+                                    </tr>
+                                {% else %}
+                                    <tr><td colspan="2" class="text-muted">Данных по парку пока нет</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        {% if current_user.username in allowed_usernames %}
+                            <button id="saveFleetBtn" class="btn btn-sm btn-primary mt-3">Сохранить изменения</button>
+                        {% endif %}
+                    </section>
+
+                    <section aria-labelledby="reportValuesTitle">
+                        <h2 class="journal-subheading" id="reportValuesTitle">Данные для отчёта</h2>
+                        <table class="journal-table report-table" id="dateTable" aria-labelledby="reportValuesTitle">
+                            <thead><tr><th scope="col">Показатель</th><th scope="col">Значение</th></tr></thead>
+                            <tbody>
+                                {% set hidden_locations = ['Поступившие заявки', 'Закрытые заявки', 'Не подтвержденные заявки', 'ТО'] %}
+                                {% if hide_so_blocks %}
+                                    {% set hidden_locations = hidden_locations + ['СО Автобусы', 'СО Электробусы'] %}
                                 {% endif %}
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Правая колонка -->
-                    <div class="col-md-6">
-                        <!-- Для отчета -->
-                        <div class="card mb-4">
-                            <div class="card-body">
-                                <table class="table table-bordered" id="dateTable">
-                                    <thead class="table-light">
-                                    </thead>
-                                    <tbody>
-                                    {% for item in date | sort(attribute='location') %}
-                                        {% if item.location and item.location not in [
-                                        'Поступившие заявки',
-                                        'Закрытые заявки',
-                                        'Не подтвержденные заявки',
-                                        'ТО'] %}
-                                            {# Пропускаем СО Автобусы и СО Электробусы если hide_so_blocks = True #}
-                                            {% if not hide_so_blocks or item.location not in ['СО Автобусы', 'СО Электробусы'] %}
-                                                <tr>
-                                                    <td>{{ item.location }}</td>
-                                                    <td>
-                                                        <input type="number"
-                                                               class="form-control form-control-sm date-input"
-                                                               value="{{ item.count }}"
-                                                               data-location="{{ item.location }}"
-                                                               data-id="{{ item.id }}"
-                                                               data-previous-value="{{ item.count }}"
-                                                                {% if item.location in ['СО Автобусы', 'СО Электробусы'] %}
-                                                               onchange="checkSOSpecialLocations(this, {{ item.count }})"
-                                                                {% endif %}>
-                                                    </td>
-                                                </tr>
-                                            {% endif %}
-
-                                        {% endif %}
-                                    {% endfor %}
-                                    </tbody>
-                                </table>
-                                <button id="saveDateBtn" class="btn btn-primary mt-3">
-                                    <i class="bi bi-save"></i> Сохранить изменения
-                                </button>
-                            </div>
-                        </div>
-                    </div>
+                                {% for item in date | sort(attribute='location') if item.location and item.location not in hidden_locations %}
+                                    <tr>
+                                        <td>{{ item.location }}</td>
+                                        <td>
+                                            <input type="number" class="form-control form-control-sm date-input"
+                                                   value="{{ item.count }}" data-location="{{ item.location }}" data-id="{{ item.id }}"
+                                                   data-previous-value="{{ item.count }}" aria-label="{{ item.location }}"
+                                                   {% if item.location in ['СО Автобусы', 'СО Электробусы'] %}
+                                                   onchange="checkSOSpecialLocations(this, {{ item.count }})"
+                                                   {% endif %}>
+                                        </td>
+                                    </tr>
+                                {% else %}
+                                    <tr><td colspan="2" class="text-muted">Показателей пока нет</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        <button id="saveDateBtn" class="btn btn-sm btn-primary mt-3">Сохранить изменения</button>
+                    </section>
                 </div>
             </div>
         {% endif %}
@@ -111,8 +77,8 @@
                 // ----------------------------
                 const fleetTableBody = document.getElementById('fleetTableBody');
                 if (fleetTableBody) {
-                    const rows = fleetTableBody.querySelectorAll('tr');
-                    const selectedPark = "{{ session.get('selected_park', '') }}";
+                    const rows = fleetTableBody.querySelectorAll('tr[data-zone]');
+                    const selectedPark = {{ session.get('selected_park', '')|tojson }};
                     const filterZone = selectedPark;
 
                     rows.forEach(row => {
@@ -262,43 +228,7 @@
             };
         </script>
 
-        <style>
-            #fleetTable input, #dateTable input {
-                min-width: 80px;
-            }
 
-            .table-bordered {
-                border: 1px solid #dee2e6;
-            }
-
-            .card {
-                margin-bottom: 20px;
-            }
-
-            /* Стили для flash-сообщений */
-            .alert {
-                margin-bottom: 20px;
-                box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
-            }
-
-            .alert-success {
-                background-color: #d4edda;
-                border-color: #c3e6cb;
-                color: #155724;
-            }
-
-            .alert-danger {
-                background-color: #f8d7da;
-                border-color: #f5c6cb;
-                color: #721c24;
-            }
-
-            .alert-info {
-                background-color: #d1ecf1;
-                border-color: #bee5eb;
-                color: #0c5460;
-            }
-        </style>
     {% else %}
         <div class="container mt-4">
             <div class="alert alert-danger" role="alert">

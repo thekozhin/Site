@@ -44,6 +44,7 @@ from task_import_matching import active_repairs_for_board, manual_repair_candida
 
 MOSCOW = ZoneInfo('Europe/Moscow')
 MAIL_TASK_AUTHOR = 'Яндекс Почта'
+BOARD_MISMATCH_REPLY = 'Заявка не корректная, тема заявки не соответствует гаражному номеру заявки'
 INBOX = 'INBOX'
 MAX_MESSAGE_SIZE = 4 * 1024 * 1024
 MAX_WORKBOOK_SIZE = 2 * 1024 * 1024
@@ -85,6 +86,15 @@ class PermanentDeliveryError(MailError):
 
 class InvalidRequest(ValueError):
     pass
+
+
+class BoardMismatch(InvalidRequest):
+    def __init__(self, *, subject, subject_board, workbook_board, recipient):
+        super().__init__('Борт в письме и борт в Excel различаются.')
+        self.subject = subject
+        self.subject_board = subject_board
+        self.workbook_board = workbook_board
+        self.recipient = recipient
 
 
 @dataclass(frozen=True)
@@ -237,18 +247,17 @@ def read_repair_message(raw, original):
     if (_message_id(message) != original.message_id or not board
             or (original.board_number is not None and original.board_number != board)):
         raise InvalidRequest('Тема письма или его идентификатор не подходят для заявки.')
-    attachments = []
     parts = (message,) if message.get_filename() else message.iter_attachments()
-    for part in parts:
-        name = PurePath(part.get_filename() or '')
-        if name.suffix.lower() in ('.xls', '.xlsx') and set(BOARD.findall(name.stem)) == {board}:
-            attachments.append((part, name.suffix.lower()))
-    if len(attachments) != 1:
+    workbooks = [(part, PurePath(part.get_filename() or '')) for part in parts]
+    workbooks = [(part, name) for part, name in workbooks if name.suffix.lower() in ('.xls', '.xlsx')]
+    matching = [(part, name) for part, name in workbooks if set(BOARD.findall(name.stem)) == {board}]
+    if len(matching) == 1:
+        attachment, name = matching[0]
+    elif not matching and len(workbooks) == 1:
+        attachment, name = workbooks[0]
+    else:
         raise InvalidRequest('Нужно одно вложение .xls или .xlsx с номером борта из темы.')
-    attachment, suffix = attachments[0]
-    ticket, sheet_board, description = read_repair_workbook(attachment.get_payload(decode=True), suffix)
-    if sheet_board != board:
-        raise InvalidRequest('Борт в письме и борт в Excel различаются.')
+    ticket, sheet_board, description = read_repair_workbook(attachment.get_payload(decode=True), name.suffix.lower())
 
     address_headers = message.get_all('Reply-To') or message.get_all('From') or []
     addresses = getattr(address_headers[0], 'addresses', ()) if len(address_headers) == 1 else ()
@@ -257,6 +266,12 @@ def read_repair_message(raw, original):
     recipient = addresses[0].addr_spec
     if not recipient.isascii() or len(recipient) > 254 or any(ord(c) < 32 for c in recipient):
         raise InvalidRequest('Письмо содержит неподдерживаемый адрес для ответа.')
+    if sheet_board != board:
+        if str(message.get('Auto-Submitted', 'no')).strip().casefold() != 'no':
+            raise InvalidRequest('На автоматическое письмо ответ не отправляется.')
+        raise BoardMismatch(subject=subject, subject_board=board, workbook_board=sheet_board, recipient=recipient)
+    if not matching:
+        raise InvalidRequest('Нужно одно вложение .xls или .xlsx с номером борта из темы.')
     return RepairRequest(ticket, board, description, recipient, subject)
 
 
@@ -1207,7 +1222,7 @@ class YandexRequests:
                 {'mysql_charset': 'utf8mb4', 'mysql_collate': 'utf8mb4_unicode_ci'},
             )
 
-            task_id = db.Column(db.Integer, nullable=False, index=True)
+            task_id = db.Column(db.Integer, nullable=True, index=True)
             mailbox = db.Column(db.String(254), nullable=False)
             park = db.Column(db.String(50), nullable=False)
             board_number = db.Column(db.String(20), nullable=False)
@@ -1467,6 +1482,8 @@ class YandexRequests:
                 continue
             try:
                 ticket = read_repair_message(mail.download(folder, item), item)
+            except BoardMismatch:
+                continue
             except InvalidRequest:
                 if not planned_kind:
                     return item, None
@@ -1714,12 +1731,37 @@ class YandexRequests:
         ).all()
         for row in rows:
             original = hints[row.message_key]
-            if original.message_id == row.message_id and original.board_number in (None, row.board_number):
+            if original.message_id == row.message_id and (row.task_id is None or original.board_number in (None, row.board_number)):
                 uid = int(original.uid)
                 if (row.imap_uid, row.imap_uid_validity) != (uid, original.uid_validity):
                     row.imap_uid, row.imap_uid_validity = uid, original.uid_validity
         if self.db.session.dirty:
             self.db.session.commit()
+
+    def _queue_board_mismatch(self, address, park, folder, original, key, mismatch):
+        """Сохранить автоответ отдельно от заявок, с уникальным ключом исходного письма."""
+        if mismatch.recipient.casefold() == address:
+            return
+
+        # Служебный номер не совпадёт с действительным номером заявки, если её перешлют с исправлением.
+        self.db.session.add(self.model(
+            task_id=None, mailbox=address, park=park, folder=folder, message_key=key,
+            ticket_number=f'wrong-{key[:34]}', board_number=mismatch.workbook_board,
+            message_id=original.message_id, recipient=mismatch.recipient, subject=mismatch.subject,
+            received_at=original.received_at.astimezone(MOSCOW).replace(tzinfo=None),
+            imap_uid=int(original.uid), imap_uid_validity=original.uid_validity,
+            reply_state='pending', reply_text=BOARD_MISMATCH_REPLY,
+        ))
+        try:
+            self.db.session.commit()
+            self.app.logger.info('%s %s поставлен в очередь автоответ: номер в теме %s',
+                                 park, mismatch.workbook_board, mismatch.subject_board)
+        except IntegrityError:
+            self.db.session.rollback()
+            if self.db.session.get(self.model, key) is None:
+                raise
+        finally:
+            self.db.session.remove()
 
     def import_requests(self, mail, address, folders, start, apply):
         """Импортировать входящие заявки по настроенным папкам и паркам."""
@@ -1757,6 +1799,11 @@ class YandexRequests:
                         ticket = read_repair_message(mail.download(folder, item), item)
                         if ticket.recipient.casefold() == address:
                             raise InvalidRequest('Адрес ответа совпадает с ящиком импорта.')
+                    except BoardMismatch as mismatch:
+                        if apply:
+                            self._queue_board_mismatch(address, park, folder, item, key, mismatch)
+                        counts['invalid'] += 1
+                        continue
                     except InvalidRequest:
                         counts['invalid'] += 1
                         continue
@@ -1811,6 +1858,13 @@ class YandexRequests:
         """Сформировать постоянный Message-ID для дедупликации ответа."""
         return f'<setrans-{link.message_key}@setrans.online>'
 
+    def _build_queued_reply(self, link, text, *, sent_at=None):
+        reply = build_reply(link.mailbox, link.recipient, link.subject, link.message_id,
+                            self._reply_message_id(link), text, sent_at=sent_at)
+        if link.task_id is None:
+            reply['Auto-Submitted'] = 'auto-replied'
+        return reply
+
     def _recover_sent(self, mail, message_key, state):
         # Держим этап за одним процессом, даже если быстрый ответ пересёкся с заданием планировщика.
         """Проверить следы предыдущей отправки и закончить прерванные шаги."""
@@ -1828,9 +1882,8 @@ class YandexRequests:
         self.db.session.remove()
         try:
             if state == 'sent_copy':
-                reply = build_reply(link.mailbox, link.recipient, link.subject, link.message_id,
-                                    self._reply_message_id(link), link.reply_text,
-                                    sent_at=link.reply_sent_at.replace(tzinfo=timezone.utc))
+                reply = self._build_queued_reply(link, link.reply_text,
+                                                 sent_at=link.reply_sent_at.replace(tzinfo=timezone.utc))
                 mail.save_sent_copy(reply)
             else:
                 mail.mark_answered(link.folder, link.message_id, link.received_at, uid_hint=link.original_uid_hint)
@@ -1852,19 +1905,22 @@ class YandexRequests:
         current = self.db.session.get(self.model, link.message_key, with_for_update=True)
         staged = False
         if current is not None and current.reply_state == expected_state:
-            task = self.db.session.get(self.Task, link.task_id)
+            task = self.db.session.get(self.Task, current.task_id) if current.task_id is not None else None
             if (task is not None and task.status == 'completed' and task.completed_at is not None
                     and (task.park, task.board_number) == (current.park, current.board_number)):
                 self.outbox.stage_mail_review(task, current)
+                staged = True
+            if current.task_id is None or staged:
                 current.reply_state = 'review'
                 current.reply_next_at = None
                 current.reply_error = error
-                staged = True
         self.db.session.commit()
         self.db.session.remove()
         if staged:
             self.app.logger.warning('yandex-mail: борт=%s, task=%s, требуется проверка в списке «К отписке»',
                                     link.board_number, link.task_id)
+        elif link.task_id is None:
+            self.app.logger.warning('yandex-mail: борт=%s, автоответ требует ручной проверки', link.board_number)
 
     def _deliver(self, mail, link):
         """Отправить ответ, сохранить копию и отметить исходное письмо."""
@@ -1902,12 +1958,12 @@ class YandexRequests:
                 logger.warning('yandex-mail: борт=%s, task=%s, ответ остался в очереди: %s', board, task_id, error)
             return
 
-        ticket_header = f'Заявка № {link.ticket_number}\n\n'
         reply_text = link.reply_text
-        if not reply_text.startswith(ticket_header):
-            reply_text = ticket_header + reply_text
-        reply = build_reply(link.mailbox, link.recipient, link.subject, link.message_id,
-                            self._reply_message_id(link), reply_text)
+        if task_id is not None:
+            ticket_header = f'Заявка № {link.ticket_number}\n\n'
+            if not reply_text.startswith(ticket_header):
+                reply_text = ticket_header + reply_text
+        reply = self._build_queued_reply(link, reply_text)
         if not self._claim_reply(link.message_key, reply_text):
             return
         expected_states = ('sending',)
@@ -1934,9 +1990,11 @@ class YandexRequests:
         link = self.model
         tasks = self.Task
         now = utcnow()
-        query = link.query.join(tasks, tasks.id == link.task_id).filter(
+        query = link.query.outerjoin(tasks, tasks.id == link.task_id).filter(
             link.mailbox == address, link.park.in_(self.folders()),
-            tasks.status == 'completed', tasks.park == link.park, tasks.board_number == link.board_number,
+            or_(link.task_id.is_(None), and_(
+                tasks.status == 'completed', tasks.park == link.park, tasks.board_number == link.board_number,
+            )),
             or_(link.reply_next_at.is_(None), link.reply_next_at <= now),
         )
         if task_id is not None:

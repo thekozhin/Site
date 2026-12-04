@@ -3,25 +3,29 @@
 {% block title %}Завершение задачи{% endblock %}
 
 {% block page_styles %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/repair-note.css', v='1') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/repair-note.css', v='2') }}">
 {% endblock %}
 
 {% block body %}
     {% set displayed_work_in = work_in_value if work_in_value is defined and work_in_value else task.work_in %}
     {% set incontrol_paused = incontrol_closure_paused(task) %}
-    <div class="container repair-closure mt-4">
-        <h1 class="h5 mb-3">Закрытие заявки</h1>
+    {% set mail_request = yandex_request_for(task) if not show_print_prompt else none %}
+    <div class="repair-closure">
+        <header class="closure-heading">
+            <div>
+                <h1 class="section-title">{{ 'Заявка закрыта' if show_print_prompt else 'Закрытие заявки' }}</h1>
+                <div class="section-subtitle">
+                    Борт <strong class="closure-board">{{ task.board_number }}</strong>
+                    {% if mail_request %} · Яндекс Почта · заявка №{{ mail_request.ticket_number }}{% endif %}
+                </div>
+            </div>
+            {% if not show_print_prompt %}
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('index') }}">К списку</a>
+            {% endif %}
+        </header>
         <div class="card repair-closure-card">
             <div class="card-body">
                 {% if not show_print_prompt %}
-                    Гаражный номер <strong>{{ task.board_number }}</strong>
-                    {% set mail_request = yandex_request_for(task) %}
-                    {% if mail_request %}
-                        <p class="small text-muted mb-3">Яндекс Почта · заявка №{{ mail_request.ticket_number }}</p>
-                    {% else %}
-                        <br />
-                        <br />
-                    {% endif %}
                     {% set mail_paused = mail_request and 'yandex_mail' in paused_closure_services() %}
                     {% set main_mode = incontrol_mode_value|default(request.form.get('main_outcome', 'reject' if request.form.get('action') == 'reject' else ('complete' if request.method == 'POST' else ''))) %}
                     {% if incontrol_paused or mail_paused %}
@@ -37,8 +41,8 @@
                         <input type="hidden" name="evacuation_photos_confirmed" id="evacuation_confirmed" value="{{ evacuation_confirmed_value|default('') }}">
                         <input type="hidden" name="seasonal_service" id="seasonal_service" value="{{ seasonal_service_value|default(request.form.get('seasonal_service', '0')) }}">
 
-                        <fieldset id="closingOutcomeSelector" class="mb-3 d-flex flex-wrap align-items-center gap-2">
-{#                            <legend class="fs-6 fw-semibold">Результат основной заявки</legend>#}
+                        <fieldset id="closingOutcomeSelector" class="closure-outcomes">
+                            <legend class="visually-hidden">Результат основной заявки</legend>
                             <div class="btn-group btn-group-sm" role="group">
                                 <input class="btn-check" type="radio" name="main_outcome" id="mainComplete-{{ task.id }}" value="complete" autocomplete="off" {{ 'checked' if main_mode == 'complete' else '' }}>
                                 <label class="btn btn-outline-success" for="mainComplete-{{ task.id }}">Выполнено</label>
@@ -49,7 +53,7 @@
                         </fieldset>
 
                         {% if task.tag == 'success' and task.repair_note and task.repair_note.ready %}
-                        <section id="repairHandoff" class="repair-note-box mb-3" aria-labelledby="repairHandoffTitle"
+                        <section id="repairHandoff" class="repair-note-box mt-3 mb-3" aria-labelledby="repairHandoffTitle"
                                  {{ 'hidden' if main_mode == 'reject' else '' }}>
                             <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
                                 <div>
@@ -64,13 +68,13 @@
                         </section>
                         {% endif %}
                         <div id="closingDetails" {{ 'hidden' if not main_mode else '' }}>
-                        <div id="rejectionRequestDescription" {{ 'hidden' if main_mode != 'reject' else '' }}>
+                        <div id="rejectionRequestDescription" class="closure-description" {{ 'hidden' if main_mode != 'reject' else '' }}>
                             <p><strong>Причина обращения:</strong></p>
-                            <p class="text-muted">{{ task.description.replace('\n', ', ') }}</p>
+                            <p>{{ task.description.replace('\n', ', ') }}</p>
                         </div>
-                        <div id="closureDescription" {{ 'hidden' if main_mode == 'reject' else '' }}>
+                        <div id="closureDescription" class="closure-description" {{ 'hidden' if main_mode == 'reject' else '' }}>
                             <p><strong>Описание заявки:</strong></p>
-                            <p class="text-muted">{{ task.description.replace('\n', ', ') }}</p>
+                            <p>{{ task.description.replace('\n', ', ') }}</p>
                         </div>
                     {% if task.id_to or task.repair_classification_tag == 'to' %}
                         <div class="alert alert-warning" role="alert">
@@ -79,6 +83,7 @@
                     {% endif %}
 
                         <div id="incontrolChildPlan" class="mb-3" aria-live="polite" hidden></div>
+                        <div id="incontrolPreview" class="small mb-3" role="status" hidden></div>
                         <div class="mb-3">
                             <label for="completed_work" class="form-label">Выполненные работы:</label>
                             <textarea class="form-control" id="completed_work" name="completed_work" rows="3"
@@ -87,23 +92,22 @@
 
                         <fieldset id="completionWorkDetails" {{ 'hidden' if main_mode != 'complete' else '' }}
                                   {{ 'disabled' if main_mode != 'complete' and not request.args.get('rejection_run') else '' }}>
-                        <div class="mb-3">
-                            <label for="mileage" class="form-label">Пробег (км):</label>
-                            <input type="number" class="form-control" id="mileage" name="mileage"
-                                   value="{{ mileage_value if mileage_value is defined else current_mileage }}" {{ 'required' if main_mode == 'complete' else '' }}>
-                        </div>
-
-                        <div class="mb-3">
-                            <div class="row align-items-center">
-                                <div class="col-auto">
-                                    <label for="work_in_date-{{ task.id }}" class="form-label">Дата начала работ:</label>
-                                    <input type="date" class="form-control w-auto" id="work_in_date-{{ task.id }}"
+                            <legend class="visually-hidden">Данные о начале работ</legend>
+                            <div class="closure-work-grid">
+                                <div>
+                                    <label for="mileage" class="form-label">Пробег, км</label>
+                                    <input type="number" class="form-control" id="mileage" name="mileage"
+                                           value="{{ mileage_value if mileage_value is defined else current_mileage }}" {{ 'required' if main_mode == 'complete' else '' }}>
+                                </div>
+                                <div>
+                                    <label for="work_in_date-{{ task.id }}" class="form-label">Дата начала работ</label>
+                                    <input type="date" class="form-control" id="work_in_date-{{ task.id }}"
                                            value="{{ format_datetime(displayed_work_in, '%Y-%m-%d') if displayed_work_in else '' }}"
                                            min="{{ format_datetime(task.created_at, '%Y-%m-%d') if task.created_at else '' }}">
                                 </div>
-                                <div class="col-auto">
-                                    <label for="work_in_time-{{ task.id }}" class="form-label">Время начала работ:</label>
-                                    <input type="text" class="form-control w-auto" id="work_in_time-{{ task.id }}"
+                                <div>
+                                    <label for="work_in_time-{{ task.id }}" class="form-label">Время начала</label>
+                                    <input type="text" class="form-control" id="work_in_time-{{ task.id }}"
                                            value="{{ format_datetime(displayed_work_in, '%H:%M') if displayed_work_in else '' }}"
                                            placeholder="ЧЧ:ММ"
                                            inputmode="numeric"
@@ -112,16 +116,13 @@
                                     <input type="hidden" id="work_in-{{ task.id }}" name="work_in"
                                            value="{{ format_datetime(displayed_work_in, '%Y-%m-%dT%H:%M') if displayed_work_in else '' }}">
                                 </div>
-                                <div class="col-auto">
-                                    <label for="created_at_date-{{ task.id }}" class="form-label">Дата\время подачи
-                                        заявки:</label>
-                                    <input type="text" class="form-control w-auto" id="created_at_date-{{ task.id }}"
+                                <div>
+                                    <label for="created_at_date-{{ task.id }}" class="form-label">Заявка поступила</label>
+                                    <input type="text" class="form-control" id="created_at_date-{{ task.id }}"
                                            value="{{ format_datetime(task.created_at, '%d.%m.%Y %H:%M') if task.created_at else '' }}"
                                            readonly disabled>
                                 </div>
                             </div>
-                        </div>
-
                         </fieldset>
 
                         {% if incontrol_rejection_enabled and uses_inline_incontrol(task) %}
@@ -129,7 +130,7 @@
                         {% endif %}
 
 
-                        <div class="d-flex flex-wrap align-items-center gap-2">
+                        <div class="closure-actions d-flex flex-wrap align-items-center gap-2">
                             <button type="submit" class="btn btn-success" id="confirmCompleteBtn">
                                 <span class="spinner-border spinner-border-sm me-1" id="completionCheckSpinner" hidden aria-hidden="true"></span>
                                 Завершить
@@ -148,7 +149,7 @@
                             <div id="inlineIncontrolCodePanel" hidden>
                                 <label for="inlineIncontrolCode" class="form-label">Код подписи из рабочей почты</label>
                                 <div class="d-flex flex-wrap gap-2">
-                                    <input id="inlineIncontrolCode" class="form-control" style="max-width:180px" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}" aria-label="Код подписи из рабочей почты">
+                                    <input id="inlineIncontrolCode" class="form-control closure-code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}" aria-label="Код подписи из рабочей почты">
                                     <button id="inlineIncontrolContinue" class="btn btn-primary" type="button">Продолжить закрытие</button>
                                     <button id="inlineIncontrolResend" class="btn btn-outline-secondary" type="button">Запросить код повторно</button>
                                 </div>
@@ -206,16 +207,17 @@
                         </div>
                     </form>
                 {% else %}
-                    <div class="alert alert-success text-center">
+                    <div>
+                        <p class="fw-semibold">Распечатать заявку?</p>
                         <form method="POST" action="{{ url_for('print_task', task_id=task.id) }}" target="_blank">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <div class="d-flex gap-2 justify-content-center">
                                 <button type="submit"
                                         class="btn btn-primary"
                                         onclick="setTimeout(function(){ window.location.href = '{{ url_for('index') }}'; }, 500);">
                                     <i class="bi bi-printer"></i> Да, печатать
                                 </button>
-                                <a href="{{ url_for('index') }}" class="btn btn-secondary">Нет, в список</a>
+                                <a href="{{ url_for('index') }}" class="btn btn-outline-secondary">Нет, в список</a>
                             </div>
                         </form>
                     </div>
@@ -226,7 +228,7 @@
 
     <script src="{{ url_for('static', filename='js/completion-check.js', v='closure-concurrency') }}"></script>
     <script src="{{ url_for('static', filename='js/repair-note.js', v='1') }}"></script>
-    <script src="{{ url_for('static', filename='js/incontrol-plan.js', v='repair-note-1') }}"></script>
+    <script src="{{ url_for('static', filename='js/incontrol-plan.js', v='child-outcomes-right') }}"></script>
     <script src="{{ url_for('static', filename='js/incontrol-inline.js', v='closure-concurrency') }}"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
@@ -245,6 +247,7 @@
             refreshRejectionDescription();
             const completionCheck = new ({{ 'InlineIncontrolController' if not incontrol_paused and incontrol_rejection_enabled and uses_inline_incontrol(task) else 'CompletionCheckController' }})(form, {
                 planUrl: {{ url_for('start_incontrol_plan', task_id=task.id)|tojson }},
+                previewUrl: {{ url_for('preview_completion_incontrol', task_id=task.id)|tojson }},
                 required: {{ requires_completion_check(task)|tojson }},
                 startUrl: {{ url_for('start_completion_check', task_id=task.id)|tojson }},
                 resumeId: {{ request.args.get('rejection_run', '')|tojson }},
@@ -282,6 +285,7 @@
                     handoff?.setOutcome(mode, mode === 'complete');
                     details.hidden=!mode;refreshWork();
                     completionCheck.showOutcomeFields(mode);
+                    completionCheck.showIncontrolPreview(mode);
                     document.getElementById('closureDescription').hidden=mode==='reject';
                     form.querySelector('label[for="completed_work"]').textContent=mode==='reject'?'Причина отклонения:':'Выполненные работы:';
                     document.getElementById('hidden_action').value=mode==='reject'?'reject':'';

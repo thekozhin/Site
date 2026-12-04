@@ -4,7 +4,7 @@
 <div class="container-fluid py-4">
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
     <div>
-      <h2 class="mb-1">КТГ и машины в ремонте</h2>
+      <h1 class="section-title">КТГ и машины в ремонте</h1>
       <div class="text-muted">{{ selected_park or 'Выберите парк в верхнем меню' }}</div>
     </div>
     <form method="get" class="d-flex flex-wrap align-items-end gap-2">
@@ -49,7 +49,7 @@
     </details>
     <script id="dashboardChartData" type="application/json">{{ {'labels': metrics.labels, 'ktg': metrics.ktg, 'repair': metrics.repair}|tojson }}</script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
-    <script src="{{ url_for('static', filename='js/dashboard.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/dashboard.js', v='golos-1') }}" defer></script>
     {% else %}
     <div class="text-center text-muted py-5" role="status">{% if selected_park %}За выбранный период нет сохранённых снимков.{% else %}Выберите доступный парк, чтобы увидеть историю.{% endif %}</div>
     {% endif %}

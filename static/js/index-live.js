@@ -3,7 +3,9 @@ class IndexLiveUpdates {
     constructor(root) {
         this.root = root;
         this.list = document.getElementById('taskList');
-        this.search = document.querySelector('.form-control-dark');
+        this.empty = document.getElementById('repairEmpty');
+        this.rows = [...this.list.children];
+        this.search = document.getElementById('repairSearch');
         this.status = document.getElementById('indexRefreshStatus');
         this.interval = Number(root.dataset.refreshInterval) || 300000;
         this.mutations = 0;
@@ -13,7 +15,16 @@ class IndexLiveUpdates {
         this.inFlight = false;
         this.stopped = false;
         this.lastHtml = {};
-        this.search?.addEventListener('input', () => this.filter());
+        this.search?.addEventListener('input', () => {
+            this.filter();
+            const term = this.search.value.trim();
+            this.root.querySelectorAll('.repair-sort').forEach(link => {
+                const url = new URL(link.href);
+                if (term) url.searchParams.set('search', term);
+                else url.searchParams.delete('search');
+                link.href = url.href;
+            });
+        });
         document.addEventListener('input', () => { this.lastInputAt = Date.now(); });
         document.addEventListener('keydown', event => {
             if (event.key === 'Tab') this.keyboardNavigation = true;
@@ -73,10 +84,14 @@ class IndexLiveUpdates {
     }
 
     filter() {
-        const term = (this.search?.value || '').toLowerCase();
-        this.list.querySelectorAll('.list-group-item').forEach(item => {
-            item.style.display = item.textContent.toLowerCase().includes(term) ? '' : 'none';
+        const term = (this.search?.value || '').trim().toLowerCase();
+        let visible = 0;
+        this.rows.forEach(item => {
+            const matches = item.textContent.toLowerCase().includes(term);
+            item.hidden = !matches;
+            if (matches) visible += 1;
         });
+        this.empty.hidden = visible > 0;
     }
 
     updateCsrf(token) {
@@ -90,7 +105,7 @@ class IndexLiveUpdates {
         const y = window.scrollY;
         let anchor;
         if (this.list.getBoundingClientRect().top < 0) {
-            anchor = Array.from(this.list.querySelectorAll('[data-task-id]')).find(item =>
+            anchor = Array.from(this.list.querySelectorAll('.repair-row')).find(item =>
                 item.getClientRects().length && item.getBoundingClientRect().bottom > 0);
         }
         const anchorId = anchor?.dataset.taskId;
@@ -98,7 +113,6 @@ class IndexLiveUpdates {
         const parts = [
             ['tasks_html', this.list],
             ['counters_html', document.getElementById('indexCounters')],
-            ['contract_counters_html', document.getElementById('indexContractCounters')],
         ];
         parts.forEach(([key, target]) => {
             if (data[key] !== this.lastHtml[key]) {
@@ -107,6 +121,9 @@ class IndexLiveUpdates {
                     bootstrap.Dropdown.getInstance(button)?.dispose();
                 });
                 target.innerHTML = data[key];
+                if (target === this.list) {
+                    this.rows = [...this.list.children];
+                }
                 this.lastHtml[key] = data[key];
             }
         });
@@ -146,7 +163,7 @@ class IndexLiveUpdates {
                 throw new Error('Ответ обновления недоступен');
             }
             const data = await response.json();
-            if (['tasks_html', 'counters_html', 'contract_counters_html'].some(key => typeof data[key] !== 'string')) {
+            if (['tasks_html', 'counters_html'].some(key => typeof data[key] !== 'string')) {
                 throw new Error('Неполный ответ обновления');
             }
             if (data.park !== this.root.dataset.park || data.sort_by !== this.root.dataset.sortBy ||
