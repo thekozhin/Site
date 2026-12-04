@@ -632,3 +632,26 @@ def test_two_incontrol_ids_for_same_board_are_imported_after_each_other(sync, mo
     assert sync.incontrol_integration.create_tasks_from_incontrol()['created'] == 1
     assert {t.incontrol_task_id for t in sync.Task.query.all()} == {123, 124}
     assert sync.Task.query.filter_by(status='in_repair').one().incontrol_task_id == 124
+
+
+def test_external_incontrol_command_and_scheduler_switch(sync, monkeypatch):
+    jobs = {}
+    monkeypatch.setenv('INCONTROL_SYNC_EXTERNAL', '1')
+    monkeypatch.setenv('YANDEX_MAIL_ENABLED', '1')
+    monkeypatch.setattr(sync, 'add_scheduler_job', lambda name, fn, trigger, **options: jobs.update({name: fn}))
+    monkeypatch.setattr(sync.scheduler, 'start', lambda: None)
+    monkeypatch.setattr(sync, 'run_startup_report_catchups', lambda: None)
+    sync.start_scheduler()
+
+    assert 'create_tasks_from_incontrol' not in jobs
+    assert 'yandex_mail_sync' in jobs
+
+    cycle = Mock(side_effect=[{'status': 'ok', 'errors': 0},
+                              {'status': 'skipped', 'reason': 'locked'}])
+    monkeypatch.setattr(sync.incontrol_integration, 'run_scheduled_sync', cycle)
+    runner = sync.application.test_cli_runner()
+    assert runner.invoke(args=['sync-incontrol']).exit_code == 0
+    cycle.assert_called_once_with(sync.record_integration_sync)
+    blocked = runner.invoke(args=['sync-incontrol'])
+    assert blocked.exit_code == 1
+    assert 'locked' in blocked.output

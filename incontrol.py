@@ -2962,14 +2962,20 @@ class IncontrolIntegration:
             self.refresh_incontrol_statuses()
         return result
 
+    def run_scheduled_sync(self, record_result):
+        """Запустить общий цикл InControl из cron или APScheduler."""
+        if not self.enabled:
+            return {'status': 'disabled'}
+        return self.run_job_once(
+            'create_tasks_from_incontrol', lambda: self._run_scheduled_sync(record_result),
+        )
+
     def register_scheduler_jobs(self, add_job, record_result):
         """Начинать синхронизацию в четверти часа по московскому времени."""
         if self.enabled:
             add_job(
                 'create_tasks_from_incontrol',
-                lambda: self.run_job_once(
-                    'create_tasks_from_incontrol', lambda: self._run_scheduled_sync(record_result),
-                ),
+                lambda: self.run_scheduled_sync(record_result),
                 CronTrigger(minute='0,15,30,45', second=0, timezone=MOSCOW_TZ),
                 misfire_grace_time=1,
             )

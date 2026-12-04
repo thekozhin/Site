@@ -35,6 +35,7 @@ import openpyxl
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment
 from sqlalchemy import JSON
+import click
 from flask import Flask, request, redirect
 from user_agents import parse
 import json
@@ -6195,7 +6196,8 @@ def start_scheduler():
     
     register_ktg_scheduler_jobs(add_scheduler_job, CronTrigger)
 
-    incontrol_integration.register_scheduler_jobs(add_scheduler_job, record_integration_sync)
+    if os.getenv('INCONTROL_SYNC_EXTERNAL', '0') != '1':
+        incontrol_integration.register_scheduler_jobs(add_scheduler_job, record_integration_sync)
     yandex_requests.register_scheduler_jobs(add_scheduler_job, run_locked_sync_job, record_integration_sync)
 
     scheduler.start()
@@ -6249,6 +6251,17 @@ incontrol_outbox = incontrol_integration.outbox
 
 from summary_reconciliation import register_summary_reconciliation
 register_summary_reconciliation(application, db, Task, (Car, Elcar), yandex_requests, incontrol_integration)
+
+
+@application.cli.command('sync-incontrol')
+def sync_incontrol_command():
+    """Выполнить один обход InControl из системного cron."""
+    result = incontrol_integration.run_scheduled_sync(record_integration_sync)
+    status = result.get('status')
+    errors = result.get('errors')
+    if status != 'ok' or errors != 0:
+        reason = result.get('reason', status)
+        raise click.ClickException(f'InControl: обход не завершён успешно ({reason}, ошибок: {errors}).')
 
 
 # Планировщик запускаем только если явно разрешено.
