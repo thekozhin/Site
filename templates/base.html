@@ -44,6 +44,9 @@
         }
     </style>
     <title>{% block title %}{% endblock %}</title>
+    {% if current_user.is_authenticated and (request.endpoint != 'index' or current_user.company != 'Сетранс') %}
+        <script src="{{ url_for('static', filename='js/sync-status.js', v='1') }}" defer></script>
+    {% endif %}
     {% block page_styles %}{% endblock %}
 </head>
 <body class="setrans-design section-{{ request.endpoint or 'default' }}">
@@ -198,12 +201,12 @@
                 <div class="site-tools">
                 {% if current_user.is_authenticated %}
                     <div class="site-park-tools">
-                        {% if request.endpoint == 'index' and current_user.company == 'Сетранс' %}
-                            <div class="site-sync-times" id="indexSyncTimes" aria-label="Последняя успешная синхронизация, московское время">
-                                <span>InControl обновлён <span data-sync-service="incontrol">{{ sync_times.get('incontrol', '—') }}</span></span>
-                                <span>Почта обновлена <span data-sync-service="mail">{{ sync_times.get('mail', '—') }}</span></span>
-                            </div>
-                        {% endif %}
+                        {% set sync_times = get_integration_sync_times() %}
+                        <div class="site-sync-times" id="indexSyncTimes" data-sync-url="{{ url_for('integration_sync_times') }}"
+                             aria-label="Последняя успешная синхронизация, московское время">
+                            <span>InControl обновлён <span data-sync-service="incontrol">{{ sync_times.get('incontrol', '—') }}</span></span>
+                            <span>Почта обновлена <span data-sync-service="mail">{{ sync_times.get('mail', '—') }}</span></span>
+                        </div>
                         <div class="dropdown site-park">
                             <button class="btn btn-outline-secondary dropdown-toggle" type="button" id="parkDropdown"
                                     data-bs-toggle="dropdown" aria-expanded="false">

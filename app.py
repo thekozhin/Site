@@ -1467,7 +1467,6 @@ def index():
     # 3. Настройка времени (Единый московский стандарт)
     tz = pytz.timezone('Europe/Moscow')
     now = datetime.now(tz)
-    sync_times = get_integration_sync_times() if current_user.company == 'Сетранс' else {}
 
     # Расчет смены 08:00 - 08:00
     today_8am = now.replace(hour=8, minute=0, second=0, microsecond=0)
@@ -1686,7 +1685,6 @@ def index():
         index_sort_by=sort_by, index_sort_order=order,
         index_sort_active=session.get('index_sort_selected', False),
         search_term=request.args.get('search', ''),
-        sync_times=sync_times,
         index_today=now.strftime('%Y-%m-%d'),
         index_yesterday=(now - timedelta(days=1)).strftime('%Y-%m-%d'),
         tasks=tasks,
@@ -1725,7 +1723,7 @@ def index():
             tasks_html=render_template('_index_tasks.html', **context),
             counters_html=render_template('_index_counters.html', **context),
             contract_counters_html=render_template('_index_contract_counters.html', **context),
-            sync_times=sync_times,
+            sync_times=get_integration_sync_times(),
             park=selected_park or '', sort_by=sort_by, order=order,
             csrf_token=generate_csrf(),
         )
@@ -3184,14 +3182,23 @@ def save_19():
             }
 
 
+@application.template_global()
 def get_integration_sync_times():
     """Показать время последнего успешного фонового обхода по Москве."""
     try:
-        return {service: finished.strftime('%H:%M') for service, finished in
-                db.session.query(IntegrationSyncStatus.service, IntegrationSyncStatus.successful_at)}
+        with db.engine.connect() as connection:
+            rows = connection.execute(IntegrationSyncStatus.__table__.select())
+            return {service: finished.strftime('%H:%M') for service, finished in rows}
     except SQLAlchemyError:
-        db.session.rollback()
         return {}
+
+
+@application.route('/integration-sync-times')
+@login_required
+def integration_sync_times():
+    response = jsonify(get_integration_sync_times())
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 def record_integration_sync(job_name, result):

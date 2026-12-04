@@ -59,10 +59,21 @@ def test_header_displays_only_last_successful_sync_times(index_client):
     mail_time = mail_finished.strftime('%H:%M')
     assert refresh(client).get_json()['sync_times'] == {'incontrol': '10:30', 'mail': mail_time}
 
-    html = client.get('/').text
-    assert 'data-sync-service="incontrol">10:30</span>' in html
-    assert f'data-sync-service="mail">{mail_time}</span>' in html
-    assert 'indexSyncTimes' not in client.get('/about').text
+    for route in ('/', '/about', '/buses', '/electrobuses', '/reports', '/body-repair', '/dashboard'):
+        response = client.get(route)
+        assert response.status_code == 200, route
+        assert 'data-sync-service="incontrol">10:30</span>' in response.text, route
+        assert f'data-sync-service="mail">{mail_time}</span>' in response.text, route
+        assert ('js/sync-status.js' in response.text) == (route != '/')
+
+    response = client.get('/integration-sync-times')
+    assert response.get_json() == {'incontrol': '10:30', 'mail': mail_time}
+    assert response.headers['Cache-Control'] == 'no-store'
+    with mod.application.app_context():
+        guest = mod.application.test_client()
+        login_page = guest.get('/login')
+        assert login_page.status_code == 200 and 'indexSyncTimes' not in login_page.text
+        assert guest.get('/integration-sync-times').status_code in (302, 401)
 
 
 def test_partial_returns_only_current_park_and_no_forms(index_client):
