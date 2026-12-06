@@ -631,6 +631,55 @@ def test_closed_remote_plan_releases_failed_process_from_another_user(
         assert task.incontrol_task_id == (None if wrong_type else 10)
 
 
+@pytest.mark.parametrize(('minutes_ago', 'planned_id', 'can_continue'), [
+    (4, 10, False), (20, 11, False), (20, 10, True),
+])
+def test_stale_signature_allows_another_user_with_matching_plan(
+    rejection_page, minutes_ago, planned_id, can_continue,
+):
+    from incontrol import CLOSURE_LOOKUP_SCOPE
+
+    mod, client, task, user, csrf = rejection_page
+    integration = mod.incontrol_integration.rejections
+    previous_user = mod.User(username='earlier-receiver', password='unused', allowed_parks=['14 парк'])
+    mod.db.session.add(previous_user)
+    mod.db.session.flush()
+    waiting = integration.model(
+        id='waiting-for-code', task_id=task.id, user_id=previous_user.id, remote_id=10, state='code',
+        updated_at=utcnow() - timedelta(minutes=minutes_ago),
+        payload_encrypted=integration.pack({'started': True, 'remote_id': 10, 'auth': {'access': 'previous-session'}}),
+    )
+    draft = integration.model(
+        id='own-plan', task_id=task.id, user_id=user.id, state='plan', updated_at=utcnow(),
+        payload_encrypted=integration.pack({
+            'planning': True, 'remote_id': planned_id, 'lookup_scope': CLOSURE_LOOKUP_SCOPE,
+            'fingerprint': integration.checks.fingerprint(task),
+        }),
+    )
+    mod.db.session.add_all([waiting, draft])
+    mod.db.session.commit()
+
+    path = f'/complete_task/{task.id}'
+    work = {
+        'completed_work': 'Диагностика выполнена',
+        'mileage': '100',
+        'work_in': (incontrol_now() - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M'),
+    }
+    assert client.get(path + '/closure-state').json['waiting'] is not can_continue
+    response = client.post(path, data=work, headers={'Accept': 'application/json', 'X-CSRFToken': csrf})
+    assert response.status_code == 202
+    assert task.status == 'in_repair' and task.incontrol_task_id == 10
+    if can_continue:
+        assert response.json['run_id'] == draft.id
+        assert waiting.state == 'superseded' and waiting.remote_id is None
+        payload = integration.unpack(draft)
+        assert payload['takeover_remote_id'] == 10
+        assert 'auth' not in payload and not payload.get('started')
+    else:
+        assert response.json['wait_url'] == path + '/closure-state'
+        assert waiting.state == 'code' and waiting.remote_id == 10
+
+
 @pytest.mark.parametrize('outcome',['ready','blocked','unavailable'])
 @pytest.mark.parametrize('action',['','reject'])
 def test_no_personal_credentials_uses_shared_readonly_check(rejection_page,monkeypatch,outcome,action):

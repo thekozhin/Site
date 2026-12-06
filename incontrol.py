@@ -2107,6 +2107,8 @@ def drive_flow(flow, action='prepare', code=None):
 
 class IncontrolRejections:
     """Фоновые процессы отклонения и выполнения под личным аккаунтом."""
+    CODE_TAKEOVER_DELAY = timedelta(minutes=10)
+
     def __init__(self, app, db, Task, checks, personal_client, enabled):
         """Зарегистрировать модель, маршруты и пул сохранённых процессов закрытия."""
         self.app, self.db, self.Task, self.checks = app, db, Task, checks
@@ -2203,20 +2205,35 @@ class IncontrolRejections:
                 return row
         return None
 
-    def remote_to_recheck_in_plan(self, task, blocked_run):
-        """Разрешить перепроверку, если старая привязка закрыта или имеет другой тип."""
-        if blocked_run.state not in ('error', 'unavailable') or not task.incontrol_task_id:
-            return None
-        remote_id = int(task.incontrol_task_id)
-        if blocked_run.remote_id != remote_id:
-            return None
+    def stale_code(self, run):
+        return run.state == 'code' and run.updated_at <= utcnow() - self.CODE_TAKEOVER_DELAY
+
+    def plan_for_blocked_run(self, task, blocked_run):
+        """Получить план текущего сотрудника для той же привязанной заявки."""
+        if not task.incontrol_task_id or blocked_run.remote_id != task.incontrol_task_id:
+            return {}
         draft = self.model.query.filter_by(task_id=task.id, user_id=current_user.id, state='plan').first()
         if draft:
             payload = self.unpack(draft)
-            if (payload.get('fingerprint') == self.checks.fingerprint(task)
-                    and remote_id in (payload.get('remote_closed'), payload.get('ignored_hint_id'))):
-                return remote_id
+            if payload.get('fingerprint') == self.checks.fingerprint(task):
+                return payload
+        return {}
+
+    def remote_to_recheck_in_plan(self, task, blocked_run):
+        """Разрешить перепроверку, если старая привязка закрыта или имеет другой тип."""
+        if blocked_run.state not in ('error', 'unavailable') and not self.stale_code(blocked_run):
+            return None
+        payload = self.plan_for_blocked_run(task, blocked_run)
+        if payload and blocked_run.remote_id in (payload.get('remote_closed'), payload.get('ignored_hint_id')):
+            return blocked_run.remote_id
         return None
+
+    def can_take_over_signature(self, task, blocked_run):
+        """Отдать зависшую подпись сотруднику, проверившему ту же открытую заявку."""
+        if not self.stale_code(blocked_run):
+            return False
+        plan = self.plan_for_blocked_run(task, blocked_run)
+        return plan.get('lookup_scope') == CLOSURE_LOOKUP_SCOPE and plan.get('remote_id') == blocked_run.remote_id
 
     @staticmethod
     def closed_response():
@@ -2241,7 +2258,10 @@ class IncontrolRejections:
         if task.status != 'in_repair':
             return self.closed_response()
         blocker = self.active_run(task.id, other_user=True)
-        response = jsonify(waiting=bool(blocker and not self.remote_to_recheck_in_plan(task, blocker)))
+        response = jsonify(waiting=bool(
+            blocker and not self.remote_to_recheck_in_plan(task, blocker)
+            and not self.can_take_over_signature(task, blocker)
+        ))
         response.headers['Cache-Control'] = 'no-store'
         return response
 
@@ -2270,7 +2290,7 @@ class IncontrolRejections:
             self.db.session.rollback()
             return jsonify(message=str(exc)), 409
 
-    def start(self, task, form, planning=False, *, require_closed_remote=False):
+    def start(self, task, form, planning=False, *, require_closed_remote=False, replace_run=None):
         """Восстановить или создать процесс и поставить его следующий шаг в очередь."""
         if not self.park_enabled(task.park):
             raise RejectionError('Автоматическая отписка в InControl выключена для этого парка.')
@@ -2316,6 +2336,8 @@ class IncontrolRejections:
         payload['closure_work_name'] = closure_work_name(task)
         if require_closed_remote:
             payload['require_closed_remote'] = True
+        elif replace_run is not None:
+            payload['takeover_remote_id'] = replace_run.remote_id
         if old.get('fingerprint') == payload['fingerprint']:
             for key in ('confirmed_remote_id', 'child_plan', 'candidates'):
                 if key in old: payload[key] = old[key]
@@ -2330,6 +2352,9 @@ class IncontrolRejections:
                            state='new',payload_encrypted=self.pack(payload),updated_at=utcnow())
             self.db.session.add(row)
         try:
+            if replace_run is not None:
+                replace_run.state = 'superseded'
+                replace_run.remote_id = None
             self.submit(row, 'inspect' if planning else 'prepare')
         except IntegrityError:
             self.db.session.rollback()
@@ -2380,7 +2405,8 @@ class IncontrolRejections:
                     raise RejectionError('Автоматическая отписка в InControl выключена для этого парка.')
                 if task.status != 'in_repair' or not self.matches_local_task(task, payload):
                     raise RejectionError('Локальная заявка изменилась или уже закрыта. Требуется ручная проверка.')
-                if payload.get('require_closed_remote') and task.incontrol_task_id != payload['hint_id']:
+                rechecking_bound_task = payload.get('require_closed_remote') or payload.get('takeover_remote_id')
+                if rechecking_bound_task and task.incontrol_task_id != payload['hint_id']:
                     raise RejectionError('Привязка заявки InControl изменилась. Обновите форму, чтобы продолжить.')
                 work_name = closure_work_name(task)
                 required_names = compatible_closure_work_names(work_name)
@@ -2432,7 +2458,7 @@ class IncontrolRejections:
                         phase = normalized_name((direct.get('phase') or {}).get('phase_name'))
                         terminal = phase in {'выполнено', 'отклонено'} or direct.get('stage') in ('denied', 'completed')
                         if main_work_name(direct) not in required_names:
-                            if hint != selected or main_work_name(direct) not in ALLOWED_WORK_NAMES:
+                            if payload.get('takeover_remote_id') or hint != selected or main_work_name(direct) not in ALLOWED_WORK_NAMES:
                                 raise RejectionError('Тип выбранной заявки InControl не подходит. Обновите форму.')
                             payload['ignored_hint_id'] = hint
                             if terminal:
@@ -2561,8 +2587,13 @@ class IncontrolRejections:
         payload = self.unpack(row)
         if row.state == 'unavailable':
             stale = row.updated_at < utcnow() - timedelta(seconds=self.checks.OUTAGE_SECONDS)
-        response = jsonify(state='error' if stale else row.state,
-                           message='Обработка прервалась. Проверьте состояние.' if stale else row.message,
+        message = row.message
+        if stale:
+            message = 'Обработка прервалась. Проверьте состояние.'
+        if row.state == 'superseded':
+            message = 'Этот процесс закрытия заменён. Откройте форму закрытия заново.'
+        response = jsonify(state='error' if stale or row.state == 'superseded' else row.state,
+                           message=message,
                            step=payload.get('step'), document_id=(payload.get('document') or {}).get('id'),
                            signature_requested_at=(payload.get('signature_request') or {}).get('at'),
                            child_plan=payload.get('child_plan', []), decisions=payload.get('child_decisions', []),
@@ -3468,12 +3499,13 @@ class IncontrolIntegration:
         blocker = None
         if self.rejections.park_enabled(task.park) and self.rejections.enabled():
             blocker = self.rejections.active_run(task.id, other_user=True, lock=True)
-        require_closed_remote = bool(
+        can_recheck = bool(
             blocker and not offline and not form.get('completion_check_id')
             and not form.get('incontrol_rejection_run') and self.rejections.has_personal_account()
-            and self.rejections.remote_to_recheck_in_plan(task, blocker)
         )
-        if blocker and not require_closed_remote:
+        require_closed_remote = can_recheck and bool(self.rejections.remote_to_recheck_in_plan(task, blocker))
+        take_over = can_recheck and not require_closed_remote and self.rejections.can_take_over_signature(task, blocker)
+        if blocker and not (require_closed_remote or take_over):
             return False, None, self.rejections.wait_response(task.id)
         if offline:
             try:
@@ -3490,10 +3522,10 @@ class IncontrolIntegration:
                 check_error = self.rejections.consume(task, form)
             else:
                 try:
-                    if require_closed_remote:
-                        blocker.state = 'superseded'
-                        blocker.remote_id = None
-                    return False, None, self.rejections.start(task, form, require_closed_remote=require_closed_remote)
+                    return False, None, self.rejections.start(
+                        task, form, require_closed_remote=require_closed_remote,
+                        replace_run=blocker if require_closed_remote or take_over else None,
+                    )
                 except (RejectionError, PersonalAccountError) as exc:
                     check_error = str(exc)
                 except SQLAlchemyError:
