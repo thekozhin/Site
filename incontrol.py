@@ -1893,9 +1893,9 @@ class CompletionChecks:
         return 'incontrol' in paused_closure_services() and (task.park in PARK_TO_ORG or bool(task.incontrol_task_id))
 
     @staticmethod
-    def fingerprint(task):
+    def fingerprint(task, *, tag=None):
         """Получить отпечаток полей заявки, влияющих на проверку."""
-        data = [task.id, task.board_number, task.park, task.tag, task.status, task.id_to]
+        data = [task.id, task.board_number, task.park, task.tag if tag is None else tag, task.status, task.id_to]
         return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
 
     def proof_fingerprint(self, task):
@@ -2161,6 +2161,21 @@ class IncontrolRejections:
         """Расшифровать сохранённое состояние процесса."""
         return json.loads(credential_cipher().decrypt(row.payload_encrypted.encode()))
 
+    def matches_local_task(self, task, payload):
+        """Разрешить продолжить привязанный процесс после отметки о готовности."""
+        fingerprint = payload['fingerprint']
+        if fingerprint == self.checks.fingerprint(task):
+            return True
+        remote_id = payload.get('remote_id')
+        return (
+            payload.get('started')
+            and task.status == 'in_repair'
+            and task.tag == 'success'
+            and remote_id is not None
+            and remote_id == task.incontrol_task_id == payload.get('hint_id')
+            and fingerprint == self.checks.fingerprint(task, tag='in_work')
+        )
+
     def owned(self, run_id, lock=False):
         """Найти личный процесс и проверить доступ сотрудника к заявке."""
         query = self.model.query.filter_by(id=run_id, user_id=current_user.id)
@@ -2363,7 +2378,7 @@ class IncontrolRejections:
                 task = self.db.session.get(self.Task, row.task_id)
                 if not self.park_enabled(task.park):
                     raise RejectionError('Автоматическая отписка в InControl выключена для этого парка.')
-                if task.status != 'in_repair' or self.checks.fingerprint(task) != payload['fingerprint']:
+                if task.status != 'in_repair' or not self.matches_local_task(task, payload):
                     raise RejectionError('Локальная заявка изменилась или уже закрыта. Требуется ручная проверка.')
                 if payload.get('require_closed_remote') and task.incontrol_task_id != payload['hint_id']:
                     raise RejectionError('Привязка заявки InControl изменилась. Обновите форму, чтобы продолжить.')
@@ -2650,7 +2665,7 @@ class IncontrolRejections:
             if submitted['main_outcome'] != payload.get('mode', 'reject'):
                 return 'Результат основной заявки изменён после начала закрытия.'
             submitted.pop('main_outcome')  # Совместимость с уже начатыми процессами прежней формы.
-        if payload['fingerprint'] != self.checks.fingerprint(task) or payload['form_hash'] != digest(submitted):
+        if not self.matches_local_task(task, payload) or payload['form_hash'] != digest(submitted):
             return 'Данные заявки изменились после подписания. Требуется проверка.'
         if payload.get('closure_work_name', closure_work_name(task)) != closure_work_name(task):
             return 'Тип работ в Сетрансе изменился. Откройте форму закрытия заново.'

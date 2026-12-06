@@ -81,6 +81,54 @@ def test_only_done_matching_job_allows_local_rejection(rejection_page):
     assert row.state=='consumed'
 
 
+@pytest.mark.parametrize('changed_field', [None, 'incontrol_task_id', 'id_to', 'status'])
+def test_started_closure_resumes_after_ready_tag_for_same_request(rejection_page, monkeypatch, changed_field):
+    import incontrol
+
+    mod, client, task, _, csrf = rejection_page
+    integration = mod.incontrol_integration.rejections
+    work = {
+        'completed_work': 'Диагностика выполнена',
+        'mileage': '100',
+        'work_in': (incontrol_now() - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M'),
+    }
+    task_id = task.id
+    path = f'/complete_task/{task_id}'
+    headers = {'X-CSRFToken': csrf}
+    assert client.post(path, data=work, headers=headers).status_code == 302
+    run = integration.model.query.filter_by(task_id=task_id).one()
+    run_id = run.id
+    payload = integration.unpack(run)
+    payload.update(started=True, remote_id=10, remote_work_name='Заявка на ремонт', step='bid', needs_code=True)
+    run.remote_id = 10
+    run.payload_encrypted = integration.pack(payload)
+    task.tag = 'success'
+    if changed_field:
+        setattr(task, changed_field, {'incontrol_task_id': 11, 'id_to': '99', 'status': 'completed'}[changed_field])
+    mod.db.session.commit()
+
+    personal = Mock(_refresh_token=None)
+    personal.session.headers = {'Authorization': 'JWT test-access'}
+    monkeypatch.setattr(integration, 'personal_client', lambda _: personal)
+    drive = Mock(return_value='done')
+    monkeypatch.setattr(incontrol, 'drive_flow', drive)
+    integration.slots.acquire()
+    integration.worker(run_id, 'prepare', None)
+    mod.db.session.expire_all()
+    run = mod.db.session.get(integration.model, run_id)
+    if changed_field:
+        assert run.state == 'error'
+        drive.assert_not_called()
+        return
+
+    assert run.state == 'done'
+    drive.assert_called_once()
+    response = client.post(path, data={**work, 'incontrol_rejection_run': run_id}, headers=headers)
+    assert response.status_code == 200
+    assert mod.db.session.get(mod.Task, task_id).status == 'completed'
+    assert run.state == 'consumed'
+
+
 def test_signature_action_binds_current_document_and_csrf(rejection_page):
     m,c,t,u,token=rejection_page
     row=start(rejection_page)
