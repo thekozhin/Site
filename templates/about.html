@@ -63,8 +63,13 @@
                                                 <img src="{{ url_for('static', filename='img/incontrol.png') }}" class="archive-incontrol"
                                                      alt="InControl" title="Заявка связана с InControl">
                                             {% endif %}
-                                            {% if task.comment %}
-                                                <i class="bi bi-chat-square-text" role="img" aria-label="Есть комментарий" title="Есть комментарий"></i>
+                                            {% if task.comment or (task.repair_note and not task.reject) %}
+                                                <button type="button" class="btn btn-link text-reset p-0 border-0 flex-shrink-0 lh-1"
+                                                        data-bs-toggle="modal" data-bs-target="#editTaskModal-{{ task.id }}"
+                                                        data-archive-comment title="Открыть комментарий"
+                                                        aria-label="Открыть комментарий к борту {{ task.board_number }}">
+                                                    <i class="bi bi-chat-square-text" aria-hidden="true"></i>
+                                                </button>
                                             {% endif %}
                                             {% if task.print %}
                                                 <i class="bi bi-printer" role="img" aria-label="Заказ-наряд распечатан" title="Заказ-наряд распечатан"></i>
@@ -175,12 +180,12 @@
                                         {% endif %}
                                     </dl>
                                     {% if task.comment %}
-                                        <h3 class="h6">Комментарий к заявке</h3>
+                                        <h3 class="h6" tabindex="-1" data-archive-comment-focus>Комментарий к заявке</h3>
                                         <p class="repair-note-text">{{ task.comment }}</p>
                                     {% endif %}
                                     {% if task.repair_note and not task.reject %}
                                         <details class="repair-note-history mb-3">
-                                            <summary>Исходный комментарий мастера</summary>
+                                            <summary data-archive-comment-focus>Исходный комментарий мастера</summary>
                                             <div class="repair-note-box mt-1">
                                                 <p class="repair-note-meta mb-1">{{ task.repair_note.author }} ·
                                                     {{ format_datetime(task.repair_note.saved_at, '%d.%m.%Y %H:%M') }}</p>
@@ -251,12 +256,20 @@
         </div>
     {% endif %}
 
-    {% if request.args.get('open_edit_modal') %}
-        <script>
+    <script>
+        document.addEventListener('shown.bs.modal', function (event) {
+            if (!event.relatedTarget?.hasAttribute('data-archive-comment')) return;
+            const heading = event.target.querySelector('[data-archive-comment-focus]');
+            if (!heading) return;
+            const details = heading.closest('details');
+            if (details) details.open = true;
+            heading.focus();
+        });
+        {% if request.args.get('open_edit_modal') %}
             document.addEventListener('DOMContentLoaded', function () {
                 const modal = document.getElementById({{ ('editTaskModal-' ~ request.args.get('open_edit_modal'))|tojson }});
                 if (modal) bootstrap.Modal.getOrCreateInstance(modal).show();
             });
-        </script>
-    {% endif %}
+        {% endif %}
+    </script>
 {% endblock %}

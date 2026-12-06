@@ -19,6 +19,7 @@ def test_archive_follows_vehicle_across_parks_and_board_changes(app_ctx, model_n
     archived = mod.Task(
         board_number='164477', description='Архив без VIN', park=parks[0],
         status='completed', completed_at=closed_at, work_in=closed_at,
+        comment='Проверить крепёж',
     )
     mod.db.session.add_all([
         user, vehicle, archived,
@@ -74,6 +75,13 @@ def test_archive_follows_vehicle_across_parks_and_board_changes(app_ctx, model_n
         assert 'Незакрытые работы' not in html
 
     assert 'Архив без VIN' in client.get('/about?search=164477').get_data(as_text=True)
+    html = client.get('/about?search=162999').text
+    modal_id = f'editTaskModal-{archived.id}'
+    assert f'data-bs-target="#{modal_id}"\n' in html
+    assert 'data-archive-comment title="Открыть комментарий"' in html
+    modal = html.split(f'id="{modal_id}"', 1)[1]
+    assert 'data-archive-comment-focus>Комментарий к заявке' in modal
+    assert 'Проверить крепёж' in modal
     response = client.get('/about?search=162999&date_from=2026-11-26')
     assert 'Архив без VIN' not in response.get_data(as_text=True)
 
