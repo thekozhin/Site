@@ -5,6 +5,40 @@ from flask import session as csrf_session
 from flask_wtf.csrf import generate_csrf
 
 
+@pytest.mark.parametrize(('username', 'task_park', 'expected'), [
+    ('admin', '14 парк', 302), ('archive-viewer', '14 парк', 403), ('admin', '1 парк', 403),
+])
+def test_archive_return_requires_username_and_park_access(app_ctx, username, task_park, expected):
+    mod = app_ctx
+    user = mod.User(username=username, password='unused', company='Сетранс', allowed_parks=['14 парк'])
+    task = mod.Task(board_number='164477', park=task_park, description='Проверка', status='completed',
+                    completed_work='Диагностика', completed_at=datetime(2026, 12, 7, 9), tag='success',
+                    incontrol_task_id=22091046, author_closed='Приёмщик')
+    mod.db.session.add_all([user, task])
+    mod.db.session.commit()
+    client = mod.application.test_client()
+    with client.session_transaction() as session:
+        session['_user_id'] = str(user.id)
+        session['_fresh'] = True
+        session['available_parks'] = ['14 парк']
+        session['selected_park'] = '14 парк'
+    with mod.application.test_request_context():
+        token = generate_csrf()
+        csrf_value = csrf_session['csrf_token']
+    with client.session_transaction() as session:
+        session['csrf_token'] = csrf_value
+
+    action = f'/about/{task.id}/return-to-repair'
+    assert (action in client.get('/about').text) == (expected == 302)
+    assert client.post(action, data={'csrf_token': token}).status_code == expected
+    if expected == 302:
+        assert (task.status, task.tag, task.completed_at, task.author_closed) == ('in_repair', 'in_work', None, None)
+        assert task.incontrol_task_id == 22091046 and task.completed_work == 'Диагностика'
+        assert action not in client.get('/about').text
+    else:
+        assert task.status == 'completed'
+
+
 @pytest.mark.parametrize(
     ('model_name', 'edit_route'),
     [('Car', 'edit_car'), ('Elcar', 'edit_elcar')],

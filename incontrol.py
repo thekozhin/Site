@@ -3264,8 +3264,7 @@ class IncontrolIntegration:
             return False
         if task.incontrol_task_id is None and (run is None or run.remote_id != remote_id):
             return False
-        run_model.query.filter_by(task_id=task_id).delete(synchronize_session=False)
-        self.checks.model.query.filter_by(task_id=task_id).delete(synchronize_session=False)
+        self.clear_closure_checks(task_id)
         task.incontrol_task_id = remote_id
         task.status = 'in_repair'
         task.tag = 'in_work'
@@ -3277,6 +3276,11 @@ class IncontrolIntegration:
         task.yandex_reply_lookup = False
         self.db.session.commit()
         return True
+
+    def clear_closure_checks(self, task_id):
+        """Сбросить проверки и процесс подписи прежнего закрытия."""
+        self.rejections.model.query.filter_by(task_id=task_id).delete(synchronize_session=False)
+        self.checks.model.query.filter_by(task_id=task_id).delete(synchronize_session=False)
 
     def create_tasks_from_incontrol(self):
         """Импорт: сетевой обход, короткий отбор, затем сеть и короткая запись."""

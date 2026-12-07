@@ -74,8 +74,17 @@
                                             {% if task.print %}
                                                 <i class="bi bi-printer" role="img" aria-label="Заказ-наряд распечатан" title="Заказ-наряд распечатан"></i>
                                             {% endif %}
-                                            {% if search_term %}
-                                                <span class="archive-park">{{ task.park }}</span>
+                                            {% if can_return_to_repair %}
+                                                <form method="post" class="m-0 flex-shrink-0"
+                                                      action="{{ url_for('return_completed_task', task_id=task.id, search=search_term or none, page=pagination.page, date_from=request.args.get('date_from'), date_to=request.args.get('date_to')) }}"
+                                                      onsubmit="return confirm('Вернуть заявку в работу?')">
+                                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                    <button class="btn btn-link p-0 border-0 lh-1" type="submit"
+                                                            title="Вернуть в работу · {{ task.park }}"
+                                                            aria-label="Вернуть в работу борт {{ task.board_number }}, {{ task.park }}">
+                                                        <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                                                    </button>
+                                                </form>
                                             {% endif %}
                                         </div>
                                         <div class="archive-vehicle-meta">

@@ -1856,8 +1856,54 @@ def about():
         tasks=paginated_tasks.items,
         pagination=paginated_tasks,
         search_term=search_term,
-        selected_park=selected_park
+        selected_park=selected_park,
+        can_return_to_repair=current_user.username in allowed_usernames,
     )
+
+
+@application.post('/about/<int:task_id>/return-to-repair')
+@login_required
+def return_completed_task(task_id):
+    if current_user.username not in allowed_usernames or current_user.company != 'Сетранс':
+        abort(403)
+
+    task = Task.query.filter_by(id=task_id).with_for_update().first_or_404()
+    if task.park not in session.get('available_parks', []):
+        abort(403)
+
+    archive = url_for('about', search=request.args.get('search') or None,
+                      page=request.args.get('page', type=int),
+                      date_from=request.args.get('date_from') or None, date_to=request.args.get('date_to') or None)
+    if task.status != 'completed':
+        flash('Заявка уже возвращена в работу.', 'info')
+        return redirect(archive)
+
+    active = active_repairs_for_board(Task, task.board_number).filter_by(park=task.park).with_for_update().first()
+    if active is not None:
+        flash('По этому борту уже есть заявка в ремонте.', 'warning')
+        return redirect(archive)
+
+    incontrol_integration.clear_closure_checks(task.id)
+    incontrol_outbox.model.query.filter_by(
+        task_id=task.id, completed_at=task.completed_at, reported_at=None,
+    ).delete(synchronize_session=False)
+    yandex_requests.reset_unsent_replies(task.id)
+    previous_tag = task.repair_classification_tag
+    task.tag = previous_tag if previous_tag in ('to', 'otm') else ('to' if task.id_to else 'in_work')
+    if task.repair_note:
+        task.repair_note.ready = False
+    task.status = 'in_repair'
+    task.completed_at = None
+    task.author_closed = None
+    task.reject = False
+    task.yandex_reply_lookup = False
+    task.stk_returned = False
+    task.unresolved_returned = False
+    db.session.commit()
+    application.logger.info('Борт %s, task=%s: возвращён в ремонт пользователем %s',
+                            task.board_number, task.id, current_user.username)
+    flash(f'Заявка по борту {task.board_number} возвращена в работу ({task.park}).', 'success')
+    return redirect(archive)
 
 
 @application.route('/add_task', methods=['POST'])
