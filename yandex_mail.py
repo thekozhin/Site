@@ -1216,7 +1216,7 @@ class YandexRequests:
         class MailRequest(db.Model):
             __tablename__ = 'yandex_mail_request'
             __table_args__ = (
-                db.UniqueConstraint('mailbox', 'park', 'ticket_number', name='uq_yandex_mail_ticket'),
+                db.Index('ix_yandex_mail_ticket', 'mailbox', 'park', 'ticket_number'),
                 db.Index('ix_yandex_mail_replies', 'reply_state', 'reply_attempt_at'),
                 db.Index('ix_yandex_mail_retry', 'reply_state', 'reply_next_at'),
                 {'mysql_charset': 'utf8mb4', 'mysql_collate': 'utf8mb4_unicode_ci'},
@@ -1262,9 +1262,9 @@ class YandexRequests:
         """В той же транзакции подготовить ручную отписку или поиск письма."""
         if paused:
             task.yandex_reply_lookup = False
-            for link in queued or ():
+            for ticket_number in dict.fromkeys(link.ticket_number for link in queued or ()):
                 self.outbox.stage_mail_closure(
-                    task, task.completed_at, task.completed_work, is_reject, link.ticket_number,
+                    task, task.completed_at, task.completed_work, is_reject, ticket_number,
                 )
         elif not queued:
             self.queue_reply_lookup(task)
@@ -1398,6 +1398,19 @@ class YandexRequests:
             link.reply_retry_count = 0
             link.reply_next_at = None
         return queued
+
+    def _ticket_links(self, mailbox, park, ticket_number):
+        link = self.model
+        return link.query.filter_by(mailbox=mailbox, park=park, ticket_number=ticket_number).order_by(
+            link.received_at.desc(), link.message_key.desc(),
+        )
+
+    def _lock_vehicle(self, park, board):
+        for model in self.vehicle_models:
+            vehicle = model.query.filter_by(bort=board, location=park).with_for_update().first()
+            if vehicle is not None:
+                return vehicle
+        return None
 
     @staticmethod
     def _planned_mail_kind(task):
@@ -1538,6 +1551,8 @@ class YandexRequests:
         for task in pending:
             folder = folders[task.park]
             original, ticket = self._latest_unanswered(mail, folder, task)
+            if ticket:
+                self._lock_vehicle(task.park, task.board_number)
             current = self.db.session.get(tasks, task.id, with_for_update=True)
             if (current is None or not current.yandex_reply_lookup or current.status != 'completed'
                     or (current.park, current.board_number, current.completed_at) != (task.park, task.board_number, task.completed_at)):
@@ -1551,8 +1566,7 @@ class YandexRequests:
                 link = self.model
                 existing = self.db.session.get(link, key, with_for_update=True)
                 if existing is None:
-                    existing = link.query.filter_by(mailbox=address, park=task.park,
-                                                    ticket_number=ticket.ticket_number).with_for_update().first()
+                    existing = self._ticket_links(address, task.park, ticket.ticket_number).with_for_update().first()
                 if existing is None:
                     self.db.session.add(link(
                         task_id=task.id, mailbox=address, park=task.park, folder=folder, message_key=key,
@@ -1595,21 +1609,16 @@ class YandexRequests:
     def _add_task(self, mailbox, park, folder, original, key, ticket):
         """Создать, привязать или обновить заявку из письма с проверкой дублей."""
         try:
-            for model in self.vehicle_models:
-                vehicle = model.query.filter_by(bort=ticket.board_number, location=park).with_for_update().first()
-                if vehicle is not None:
-                    break
-            else:
+            vehicle = self._lock_vehicle(park, ticket.board_number)
+            if vehicle is None:
                 return 'unknown_board'
-            existing = self.model.query.filter_by(
-                mailbox=mailbox, park=park, ticket_number=ticket.ticket_number,
-            ).first()
+            existing = self._ticket_links(mailbox, park, ticket.ticket_number).first()
             received_at = original.received_at.astimezone(MOSCOW).replace(tzinfo=None)
             active_repairs = active_repairs_for_board(self.Task, ticket.board_number).with_for_update().all()
             same_board = [row for row in active_repairs if (row.park, row.board_number) == (park, ticket.board_number)]
             service_kind = maintenance_kind(ticket.description)
             if existing is not None:
-                result = self._apply_ticket_revision(existing, same_board, ticket, received_at, key, service_kind)
+                result = self._add_ticket_copy(existing, same_board, ticket, received_at, original, folder, key, service_kind)
                 if result == 'updated':
                     self._log_description_update(park, ticket.board_number)
                 return result
@@ -1657,7 +1666,7 @@ class YandexRequests:
                 task = self.Task(
                     board_number=ticket.board_number, description=ticket.description, park=park,
                     status='in_repair', tag='waiting', created_at=received_at,
-                    type_ts=vehicle.type_ts or ('Автобус' if model is self.vehicle_models[0] else 'Электробус'),
+                    type_ts=vehicle.type_ts or ('Автобус' if isinstance(vehicle, self.vehicle_models[0]) else 'Электробус'),
                     author_open=MAIL_TASK_AUTHOR, contract=vehicle.contract, vin=vehicle.vin,
                 )
                 self.db.session.add(task)
@@ -1677,31 +1686,48 @@ class YandexRequests:
             return result
         except IntegrityError:
             self.db.session.rollback()
-            if self.model.query.filter_by(message_key=key).first() or self.model.query.filter_by(
-                mailbox=mailbox, park=park, ticket_number=ticket.ticket_number,
-            ).first():
+            if self.db.session.get(self.model, key) is not None:
                 return 'duplicate'
             raise
         finally:
             self.db.session.remove()
 
-    def _apply_ticket_revision(self, link, active_tasks, ticket, received_at, key, service_kind):
-        """Обновить описание открытой карточки по более свежей версии письма."""
+    def _add_ticket_copy(self, link, active_tasks, ticket, received_at, original, folder, key, service_kind):
+        """Привязать отдельное письмо и применить только свежую версию описания."""
+        if (link.board_number != ticket.board_number or link.recipient.casefold() != ticket.recipient.casefold()
+                or self.db.session.get(self.model, key) is not None):
+            return 'duplicate'
         task = next((task for task in active_tasks if task.id == link.task_id), None)
-        if (task is None or service_kind or self._planned_mail_kind(task) or link.board_number != ticket.board_number
-                or link.recipient.casefold() != ticket.recipient.casefold()
-                or key in (link.message_key, link.revision_message_key)):
-            return 'duplicate'
-        latest = self._links(task.id).with_for_update().first()
-        if received_at <= (latest.revision_received_at or latest.received_at):
-            return 'duplicate'
-
-        changed = task.description != ticket.description
-        task.description = ticket.description
-        link.revision_received_at = received_at
-        link.revision_message_key = key
+        changed = False
+        state = 'open'
+        reply_text = None
+        if task is None:
+            task = self.db.session.get(self.Task, link.task_id, with_for_update=True)
+            if (task is None or task.status != 'completed' or not task.completed_at
+                    or (task.park, task.board_number) != (link.park, link.board_number)
+                    or not task.created_at or received_at > task.completed_at or not link.reply_text):
+                return 'duplicate'
+            lookback = MAINTENANCE_LOOKBACK if self._planned_mail_kind(task) else REPAIR_REPLY_LOOKBACK
+            if received_at < min(task.created_at - lookback, link.received_at):
+                return 'duplicate'
+            state = 'deferred' if link.reply_state in ('deferred', 'review') else 'pending'
+            reply_text = task.completed_work
+        elif not service_kind and not self._planned_mail_kind(task):
+            latest = self._links(task.id).with_for_update().first()
+            if received_at > (latest.revision_received_at or latest.received_at):
+                changed = task.description != ticket.description
+                task.description = ticket.description
+        self.db.session.add(self.model(
+            task_id=task.id, mailbox=link.mailbox, park=link.park, folder=folder, message_key=key,
+            ticket_number=ticket.ticket_number, board_number=ticket.board_number,
+            message_id=original.message_id, recipient=ticket.recipient, subject=ticket.subject,
+            received_at=received_at, imap_uid=int(original.uid), imap_uid_validity=original.uid_validity,
+            reply_state=state, reply_text=reply_text,
+        ))
+        if state == 'deferred':
+            self.outbox.stage_mail_review(task, link)
         self.db.session.commit()
-        return 'updated' if changed else 'duplicate'
+        return 'updated' if changed else 'linked'
 
     def _log_description_update(self, park, board_number):
         """Записать в журнал парк и борт с изменённым описанием."""
@@ -1774,8 +1800,7 @@ class YandexRequests:
                 if apply and candidates:
                     link = self.model
                     originals = self.db.session.query(link.message_key).filter(link.message_key.in_(candidates))
-                    revisions = self.db.session.query(link.revision_message_key).filter(link.revision_message_key.in_(candidates))
-                    known = originals.union(revisions).all()
+                    known = originals.all()
                     self._refresh_original_uids(candidates, known, address, park, folder)
                     self.db.session.remove()
                     for key, in known:

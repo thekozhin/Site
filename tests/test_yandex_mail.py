@@ -497,7 +497,7 @@ def test_import_distinguishes_repair_numbers_and_skips_replies(app_ctx, caplog):
     args = mail, ADDRESS, {PARK: FOLDER}, received.date()
     first = mod.yandex_requests.import_requests(*args, apply=True)
     mail.reply_parents_since.assert_called_once_with(received.date())
-    assert first == dict(created=1, linked=1, updated=0, duplicate=1, active_board=0, answered=1, invalid=1, unknown_board=0, preview=0)
+    assert first == dict(created=1, linked=2, updated=0, duplicate=0, active_board=0, answered=1, invalid=1, unknown_board=0, preview=0)
     assert '14 парк 164076 добавлена заявка' in caplog.text
     caplog.clear()
     second = mod.yandex_requests.import_requests(*args, apply=True)
@@ -620,7 +620,7 @@ def test_existing_link_gets_fresh_uid_without_downloading_again(app_ctx):
     assert mod.Task.query.count() == 1
 
 
-def test_same_ticket_newer_workbook_replaces_description_once(app_ctx, caplog):
+def test_same_ticket_newer_workbook_replaces_description_and_all_copies_receive_replies(app_ctx, caplog):
     mod = app_ctx
     requests = mod.yandex_requests
     board, ticket = '162841', 'УА160225248'
@@ -631,6 +631,7 @@ def test_same_ticket_newer_workbook_replaces_description_once(app_ctx, caplog):
     revision_id = '<revision@example.org>'
     stale_id = '<stale@example.org>'
     supplement_id = '<older-supplement@example.org>'
+    delayed_id = '<delayed-import@example.org>'
     closed_id = '<after-close@example.org>'
     updated = ('Фара ближнего света', 'Блокировка хода при открытых дверях', 'Ошибки на панели')
     mail = fake_mail(received, {
@@ -638,6 +639,7 @@ def test_same_ticket_newer_workbook_replaces_description_once(app_ctx, caplog):
         revision_id: mail_message(revision_id, ticket, board, defects=updated),
         stale_id: mail_message(stale_id, ticket, board, defects=('Ошибки на панели',)),
         supplement_id: mail_message(supplement_id, 'УА160225249', board, defects=('Старый текст',)),
+        delayed_id: mail_message(delayed_id, ticket, board, defects=('Ошибки на панели',)),
         closed_id: mail_message(closed_id, ticket, board, defects=('После закрытия',)),
         wrong_sender_id: mail_message(wrong_sender_id, ticket, board, defects=('Чужое письмо',),
                                      sender='another@example.org'),
@@ -656,19 +658,29 @@ def test_same_ticket_newer_workbook_replaces_description_once(app_ctx, caplog):
     mail.download.reset_mock()
     assert sync(4, revision_id, 15)['duplicate'] == 1
     mail.download.assert_not_called()
-    assert sync(2, stale_id, 5)['duplicate'] == 1
+    assert sync(2, stale_id, 5)['linked'] == 1
     assert sync(3, supplement_id, 10)['linked'] == 1
     assert sync(5, wrong_sender_id, 20)['duplicate'] == 1
     assert 'изменено описание неисправностей' not in caplog.text
 
     task = mod.Task.query.one()
     assert task.id == task_id and task.description.splitlines() == list(updated)
-    link = requests.model.query.filter_by(ticket_number=ticket).one()
-    assert link.message_id == ORIGINAL_ID and link.reply_state == 'open'
-    assert link.received_at == received.replace(tzinfo=None)
-    assert link.revision_received_at == (received + timedelta(minutes=15)).replace(tzinfo=None)
+    links = requests.model.query.filter_by(ticket_number=ticket).all()
+    assert {link.message_id for link in links} == {ORIGINAL_ID, stale_id, revision_id}
+    assert {link.reply_state for link in links} == {'open'}
     task.status = 'completed'
+    task.completed_at = (received + timedelta(minutes=21)).replace(tzinfo=None)
+    task.completed_work = WORK
+    assert len(requests.queue_reply(task)) == 4
     mod.db.session.commit()
+    assert requests.deliver_replies(mail, ADDRESS, task_id=task_id) == 4
+    assert {call.args[0]['In-Reply-To'] for call in mail.send_reply.call_args_list} == {
+        ORIGINAL_ID, stale_id, revision_id, supplement_id,
+    }
+    assert requests.deliver_replies(mail, ADDRESS, task_id=task_id) == 0
+    assert sync(7, delayed_id, 18)['linked'] == 1
+    assert requests.deliver_replies(mail, ADDRESS, task_id=task_id) == 1
+    assert mail.send_reply.call_args.args[0]['In-Reply-To'] == delayed_id
     assert sync(6, closed_id, 25)['duplicate'] == 1
     assert mod.Task.query.one().description.splitlines() == list(updated)
 
