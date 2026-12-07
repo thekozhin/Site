@@ -44,7 +44,7 @@ from task_import_matching import active_repairs_for_board, manual_repair_candida
 
 MOSCOW = ZoneInfo('Europe/Moscow')
 MAIL_TASK_AUTHOR = 'Яндекс Почта'
-BOARD_MISMATCH_REPLY = 'Заявка не корректная, тема заявки не соответствует гаражному номеру заявки'
+BOARD_MISMATCH_REPLY = 'Название письма не совпадает с гаражным номером в заявке'
 INBOX = 'INBOX'
 MAX_MESSAGE_SIZE = 4 * 1024 * 1024
 MAX_WORKBOOK_SIZE = 2 * 1024 * 1024

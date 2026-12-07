@@ -535,7 +535,7 @@ def test_mismatched_board_gets_one_reply_and_corrected_ticket_can_be_imported(ap
 
     assert requests.deliver_replies(mail, ADDRESS) == 1
     reply, = mail.send_reply.call_args.args
-    assert reply.get_content().strip() == 'Заявка не корректная, тема заявки не соответствует гаражному номеру заявки'
+    assert reply.get_content().strip() == 'Название письма не совпадает с гаражным номером в заявке'
     assert reply['In-Reply-To'] == wrong_id
     assert reply['Auto-Submitted'] == 'auto-replied'
     assert requests.model.query.one().reply_state == 'sent'
