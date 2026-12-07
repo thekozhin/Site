@@ -255,14 +255,10 @@ def test_immediate_reply_reopens_imap_before_retry(app_ctx, monkeypatch):
 
 def mail_message(original_id, ticket_number, board='164076', sheet_board=None, *,
                  defects=('Течь рулевой рейки', 'Стук'), subject=None, sender='repair@example.org',
-                 service_type=None, request_date=None, request_time=None):
+                 service_type=None):
     workbook = Workbook()
     sheet = workbook.active
     sheet['Q1'], sheet['AH1'] = 'ЗАЯВКА НА РЕМОНТ №', ticket_number
-    if request_date and request_time:
-        sheet['Q2'] = request_date
-        sheet['D4'], sheet['U4'], sheet['X4'] = 'Подача заявки на ремонт «', request_time.hour, '» часов «'
-        sheet['AD4'], sheet['AG4'] = request_time.minute, '» минут'
     sheet['D6'], sheet['J6'] = 'Автобус:', f'{sheet_board or board} НЕФАЗ 5299'
     if service_type:
         sheet['P13'], sheet['P15'], sheet['G21'] = 'Вид ремонта', service_type, 'ЗАКАЗЧИК'
@@ -551,41 +547,6 @@ def test_mismatched_board_gets_one_reply_and_corrected_ticket_can_be_imported(ap
     assert requests.import_requests(*args, apply=True)['created'] == 1
     assert mod.Task.query.one().board_number == '162657'
     assert requests.model.query.filter_by(ticket_number=ticket).one().task_id is not None
-
-
-@pytest.mark.parametrize(('received', 'stale'), [
-    (datetime(2026, 12, 5, 12, 0, tzinfo=MOSCOW), False),
-    (datetime(2026, 12, 5, 12, 1, tzinfo=MOSCOW), True),
-    (datetime(2026, 12, 6, 12, 0, tzinfo=MOSCOW), True),
-])
-def test_stale_workbook_gets_reply_in_import_pass(app_ctx, monkeypatch, received, stale):
-    mod = app_ctx
-    requests = mod.yandex_requests
-    monkeypatch.setenv('YANDEX_MAIL_ADDRESS', ADDRESS)
-    monkeypatch.setenv('YANDEX_MAIL_FOLDERS', '{"14 парк":"INBOX"}')
-    monkeypatch.delenv('YANDEX_MAIL_IMPORT_FROM', raising=False)
-    mod.db.session.add(mod.Car(bort='164076', location=PARK))
-    mod.db.session.commit()
-    mail = fake_mail(received, {
-        ORIGINAL_ID: mail_message(
-            ORIGINAL_ID, 'УА160232806', request_date='«5» декабря 2026 г.',
-            request_time=datetime(2026, 12, 5, 10, 0).time(),
-        ),
-    })
-    mail.unanswered.return_value = [[OriginalMail(b'1', ORIGINAL_ID, received, '164076', 42)]]
-    monkeypatch.setattr(requests, '_mailbox', lambda *_: nullcontext(mail))
-
-    counts = requests.run(import_only=True)
-    assert counts['invalid'] == int(stale)
-    assert mod.Task.query.count() == int(not stale)
-    if stale:
-        reply, = mail.send_reply.call_args.args
-        assert reply.get_content().strip() == r'Не корректная заявка, дата\время устарело'
-        assert reply['In-Reply-To'] == ORIGINAL_ID
-        assert requests.run(import_only=True)['duplicate'] == 1
-        mail.send_reply.assert_called_once()
-    else:
-        mail.send_reply.assert_not_called()
 
 
 @pytest.mark.parametrize('subject', ['162828 Новое', '162828 ДОПОЛНЕНИЕ', '162828'])

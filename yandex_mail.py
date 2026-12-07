@@ -45,8 +45,6 @@ from task_import_matching import active_repairs_for_board, manual_repair_candida
 MOSCOW = ZoneInfo('Europe/Moscow')
 MAIL_TASK_AUTHOR = 'Яндекс Почта'
 BOARD_MISMATCH_REPLY = 'Название письма не совпадает с гаражным номером в заявке'
-STALE_REQUEST_REPLY = r'Не корректная заявка, дата\время устарело'
-REQUEST_MAX_AGE = timedelta(hours=2)
 INBOX = 'INBOX'
 MAX_MESSAGE_SIZE = 4 * 1024 * 1024
 MAX_WORKBOOK_SIZE = 2 * 1024 * 1024
@@ -58,8 +56,6 @@ BOARD = re.compile(r'(?<!\d)\d{6}(?!\d)')
 TICKET = re.compile(r'(?:[А-ЯЁA-Z]{1,8}\s*)?\d[\d/-]{4,24}')
 MESSAGE_ID = re.compile(r'<[^<>@\s\x00-\x1f\x7f]+@[^<>@\s\x00-\x1f\x7f]+>')
 MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
-RUSSIAN_MONTHS = ('января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
-                  'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря')
 MAINTENANCE = re.compile(r'(?:(?:обслуживание техническое|техническое обслуживание)\s*)?'
                          r'\(?\s*(?:то[\s–—-]*(1000|2500|[12])|(отм))\s*\)?(?:\s+\d+)?(?:\s*\+\s*со)?', re.IGNORECASE)
 
@@ -117,11 +113,6 @@ class RepairRequest:
     description: str
     recipient: str
     subject: str
-    submitted_at: datetime | None = None
-    automatic: bool = False
-
-    def is_stale(self, received_at):
-        return self.submitted_at is not None and received_at - self.submitted_at > REQUEST_MAX_AGE
 
 
 def _cell(value):
@@ -137,34 +128,6 @@ def maintenance_kind(description):
     if match:
         return f'ТО-{match[1]}' if match[1] else 'ОТМ'
     return None
-
-
-def _request_datetime(header):
-    """Прочитать дату в шапке заявки и отдельно указанное время подачи."""
-    header_text = ' '.join(' '.join(row) for row in header).lower()
-    dates = (
-        (re.search(r'(?<!\d)(\d{1,2})[.»/]\s*(\d{1,2})[./]\s*(\d{4})(?!\d)', header_text), 'dmy'),
-        (re.search(r'(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)', header_text), 'ymd'),
-        (re.search(r'(?<!\d)(\d{1,2})[»" ]+(' + '|'.join(RUSSIAN_MONTHS) + r')\s+(\d{4})(?!\d)', header_text), 'ru'),
-    )
-    for day, order in dates:
-        if day:
-            break
-    else:
-        return None
-    clock = re.search(r'\b(\d{1,2})\s*[»"]?\s*час(?:ов|а)?\s*[«"]?\s*(\d{1,2})\s*[»"]?\s*минут', header_text)
-    if clock is None:
-        clock = re.search(r'(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?(?!\d)', header_text)
-    if clock is None:
-        return None
-    try:
-        first, month, last = day.groups()
-        year, day_of_month = (first, last) if order == 'ymd' else (last, first)
-        month_number = RUSSIAN_MONTHS.index(month) + 1 if order == 'ru' else int(month)
-        return datetime(int(year), month_number, int(day_of_month),
-                        *(int(value or 0) for value in clock.groups()), tzinfo=MOSCOW)
-    except ValueError:
-        return None
 
 
 def _repair_sheet(sheet_rows):
@@ -213,15 +176,7 @@ def _repair_sheet(sheet_rows):
     text = '\n'.join(description)
     if not text or len(text.encode('utf-8')) > 32_000:
         raise InvalidRequest('В Excel нет подходящего описания неисправности.')
-    submitted_at = _request_datetime(rows[markers['ticket'][0]:markers['board'][0]])
-    return re.sub(r'\s+', '', number), boards.pop(), text, submitted_at
-
-
-def _xls_cell(cell, datemode):
-    if cell.ctype != xlrd.XL_CELL_DATE:
-        return cell.value
-    value = xlrd.xldate_as_datetime(cell.value, datemode)
-    return value.time() if cell.value < 1 else value
+    return re.sub(r'\s+', '', number), boards.pop(), text
 
 
 def read_repair_workbook(payload, suffix='.xlsx'):
@@ -236,10 +191,7 @@ def read_repair_workbook(payload, suffix='.xlsx'):
                     raise InvalidRequest('Во вложении слишком много листов.')
                 requests = []
                 for sheet in workbook.sheets():
-                    rows = (
-                        [_xls_cell(cell, workbook.datemode) for cell in sheet.row(i)[:64]]
-                        for i in range(min(sheet.nrows, 120))
-                    )
+                    rows = (sheet.row_values(i, 0, min(sheet.ncols, 64)) for i in range(min(sheet.nrows, 120)))
                     if parsed := _repair_sheet(rows):
                         requests.append(parsed)
             finally:
@@ -305,9 +257,7 @@ def read_repair_message(raw, original):
         attachment, name = workbooks[0]
     else:
         raise InvalidRequest('Нужно одно вложение .xls или .xlsx с номером борта из темы.')
-    ticket, sheet_board, description, submitted_at = read_repair_workbook(
-        attachment.get_payload(decode=True), name.suffix.lower(),
-    )
+    ticket, sheet_board, description = read_repair_workbook(attachment.get_payload(decode=True), name.suffix.lower())
 
     address_headers = message.get_all('Reply-To') or message.get_all('From') or []
     addresses = getattr(address_headers[0], 'addresses', ()) if len(address_headers) == 1 else ()
@@ -316,14 +266,13 @@ def read_repair_message(raw, original):
     recipient = addresses[0].addr_spec
     if not recipient.isascii() or len(recipient) > 254 or any(ord(c) < 32 for c in recipient):
         raise InvalidRequest('Письмо содержит неподдерживаемый адрес для ответа.')
-    automatic = str(message.get('Auto-Submitted', 'no')).strip().casefold() != 'no'
     if sheet_board != board:
-        if automatic:
+        if str(message.get('Auto-Submitted', 'no')).strip().casefold() != 'no':
             raise InvalidRequest('На автоматическое письмо ответ не отправляется.')
         raise BoardMismatch(subject=subject, subject_board=board, workbook_board=sheet_board, recipient=recipient)
     if not matching:
         raise InvalidRequest('Нужно одно вложение .xls или .xlsx с номером борта из темы.')
-    return RepairRequest(ticket, board, description, recipient, subject, submitted_at, automatic)
+    return RepairRequest(ticket, board, description, recipient, subject)
 
 
 def _quote(value):
@@ -1558,7 +1507,7 @@ class YandexRequests:
                 if not planned_kind:
                     return item, None
                 continue
-            if not ticket.is_stale(item.received_at) and maintenance_kind(ticket.description) == planned_kind:
+            if maintenance_kind(ticket.description) == planned_kind:
                 return item, ticket
         return None, None
 
@@ -1823,23 +1772,24 @@ class YandexRequests:
         if self.db.session.dirty:
             self.db.session.commit()
 
-    def _queue_request_rejection(self, address, park, folder, original, key, *, board, recipient, subject, text):
+    def _queue_board_mismatch(self, address, park, folder, original, key, mismatch):
         """Сохранить автоответ отдельно от заявок, с уникальным ключом исходного письма."""
-        if recipient.casefold() == address:
+        if mismatch.recipient.casefold() == address:
             return
 
         # Служебный номер не совпадёт с действительным номером заявки, если её перешлют с исправлением.
         self.db.session.add(self.model(
             task_id=None, mailbox=address, park=park, folder=folder, message_key=key,
-            ticket_number=f'wrong-{key[:34]}', board_number=board,
-            message_id=original.message_id, recipient=recipient, subject=subject,
+            ticket_number=f'wrong-{key[:34]}', board_number=mismatch.workbook_board,
+            message_id=original.message_id, recipient=mismatch.recipient, subject=mismatch.subject,
             received_at=original.received_at.astimezone(MOSCOW).replace(tzinfo=None),
             imap_uid=int(original.uid), imap_uid_validity=original.uid_validity,
-            reply_state='pending', reply_text=text,
+            reply_state='pending', reply_text=BOARD_MISMATCH_REPLY,
         ))
         try:
             self.db.session.commit()
-            self.app.logger.info('%s %s поставлен в очередь автоответ: %s', park, board, text)
+            self.app.logger.info('%s %s поставлен в очередь автоответ: номер в теме %s',
+                                 park, mismatch.workbook_board, mismatch.subject_board)
         except IntegrityError:
             self.db.session.rollback()
             if self.db.session.get(self.model, key) is None:
@@ -1847,7 +1797,7 @@ class YandexRequests:
         finally:
             self.db.session.remove()
 
-    def import_requests(self, mail, address, folders, start, apply, *, stale_replies=None):
+    def import_requests(self, mail, address, folders, start, apply):
         """Импортировать входящие заявки по настроенным папкам и паркам."""
         counts = dict(created=0, linked=0, updated=0, duplicate=0, active_board=0, answered=0, invalid=0, unknown_board=0, preview=0)
         sent_from = None
@@ -1892,10 +1842,7 @@ class YandexRequests:
                                 counts['unknown_board'] += 1
                                 continue
                         if apply:
-                            self._queue_request_rejection(
-                                address, park, folder, item, key, board=mismatch.workbook_board,
-                                recipient=mismatch.recipient, subject=mismatch.subject, text=BOARD_MISMATCH_REPLY,
-                            )
+                            self._queue_board_mismatch(address, park, folder, item, key, mismatch)
                         counts['invalid'] += 1
                         continue
                     except InvalidRequest:
@@ -1903,16 +1850,6 @@ class YandexRequests:
                         continue
                     if item.board_number in unknown_subjects:
                         counts['unknown_board'] += 1
-                        continue
-                    if ticket.is_stale(item.received_at):
-                        if apply and not ticket.automatic:
-                            self._queue_request_rejection(
-                                address, park, folder, item, key, board=ticket.board_number,
-                                recipient=ticket.recipient, subject=ticket.subject, text=STALE_REQUEST_REPLY,
-                            )
-                            if stale_replies is not None:
-                                stale_replies.append(key)
-                        counts['invalid'] += 1
                         continue
                     if apply:
                         result = self._add_task(address, park, folder, item, key, ticket)
@@ -2115,13 +2052,10 @@ class YandexRequests:
             ))
         return query
 
-    def deliver_replies(self, mail, address, *, task_id=None, message_keys=None):
+    def deliver_replies(self, mail, address, *, task_id=None):
         """Обработать очередь ответов в пределах бюджета времени."""
         link = self.model
-        query = self._reply_queue(address, task_id=task_id)
-        if message_keys is not None:
-            query = query.filter(link.message_key.in_(message_keys))
-        items = query.order_by(
+        items = self._reply_queue(address, task_id=task_id).order_by(
             link.reply_attempt_at.is_not(None), link.reply_attempt_at, link.task_id,
         ).limit(25).all()
         self.db.session.remove()
@@ -2176,15 +2110,7 @@ class YandexRequests:
                 stage = 'загрузка заявок'
                 if scheduled:
                     start = self._import_start()
-                stale_replies = []
-                counts = self.import_requests(mail, address, folders, start, apply, stale_replies=stale_replies)
-                if stale_replies:
-                    stage = 'автоответ на устаревшие заявки'
-                    try:
-                        self.deliver_replies(mail, address, message_keys=stale_replies)
-                    except ImapConnectionError:
-                        # Импорт уже зафиксирован. Очередь повторит отправку.
-                        pass
+                counts = self.import_requests(mail, address, folders, start, apply)
         except ReplyPassExpired:
             logger.info('yandex-mail: лимит времени очереди ответов, остаток обработаем следующим проходом')
             return
