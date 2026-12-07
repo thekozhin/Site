@@ -1620,16 +1620,34 @@ class YandexRequests:
             vehicle = self._lock_vehicle(park, ticket.board_number)
             if vehicle is None:
                 return 'unknown_board'
-            existing = self._ticket_links(mailbox, park, ticket.ticket_number).first()
             received_at = original.received_at.astimezone(MOSCOW).replace(tzinfo=None)
+            ticket_links = self._ticket_links(mailbox, park, ticket.ticket_number)
+            existing = ticket_links.first()
             active_repairs = active_repairs_for_board(self.Task, ticket.board_number).with_for_update().all()
             same_board = [row for row in active_repairs if (row.park, row.board_number) == (park, ticket.board_number)]
             service_kind = maintenance_kind(ticket.description)
             if existing is not None:
-                result = self._add_ticket_copy(existing, same_board, ticket, received_at, original, folder, key, service_kind)
-                if result == 'updated':
-                    self._log_description_update(park, ticket.board_number)
-                return result
+                if (existing.board_number != ticket.board_number or existing.recipient.casefold() != ticket.recipient.casefold()
+                        or self.db.session.get(self.model, key) is not None):
+                    return 'duplicate'
+                # Письмо, импортированное с опозданием, относится к закрытию,
+                # которое наступило сразу после его получения.
+                tasks = self.Task
+                closed_link = ticket_links.join(tasks, tasks.id == self.model.task_id).filter(
+                    self.model.board_number == ticket.board_number,
+                    tasks.park == park, tasks.board_number == ticket.board_number,
+                    tasks.status == 'completed', tasks.completed_at >= received_at,
+                ).order_by(None).order_by(tasks.completed_at, self.model.received_at.desc()).first()
+                existing = closed_link or existing
+                previous = self.db.session.get(tasks, existing.task_id, with_for_update=True)
+                if previous is None or (previous.park, previous.board_number) != (park, ticket.board_number):
+                    return 'duplicate'
+                if (previous.status != 'completed' or previous.completed_at is None
+                        or received_at <= previous.completed_at):
+                    result = self._add_ticket_copy(existing, previous, ticket, received_at, original, folder, key, service_kind)
+                    if result == 'updated':
+                        self._log_description_update(park, ticket.board_number)
+                    return result
             description_changed = False
             if service_kind:
                 planned = [row for row in same_board if self._planned_mail_kind(row) == service_kind
@@ -1700,26 +1718,23 @@ class YandexRequests:
         finally:
             self.db.session.remove()
 
-    def _add_ticket_copy(self, link, active_tasks, ticket, received_at, original, folder, key, service_kind):
+    def _add_ticket_copy(self, link, task, ticket, received_at, original, folder, key, service_kind):
         """Привязать отдельное письмо и применить только свежую версию описания."""
-        if (link.board_number != ticket.board_number or link.recipient.casefold() != ticket.recipient.casefold()
-                or self.db.session.get(self.model, key) is not None):
+        if link.recipient.casefold() != ticket.recipient.casefold():
             return 'duplicate'
-        task = next((task for task in active_tasks if task.id == link.task_id), None)
         changed = False
         state = 'open'
         reply_text = None
-        if task is None:
-            task = self.db.session.get(self.Task, link.task_id, with_for_update=True)
-            if (task is None or task.status != 'completed' or not task.completed_at
-                    or (task.park, task.board_number) != (link.park, link.board_number)
-                    or not task.created_at or received_at > task.completed_at or not link.reply_text):
+        if task.status == 'completed':
+            if not task.completed_at or not task.created_at or not link.reply_text:
                 return 'duplicate'
             lookback = MAINTENANCE_LOOKBACK if self._planned_mail_kind(task) else REPAIR_REPLY_LOOKBACK
             if received_at < min(task.created_at - lookback, link.received_at):
                 return 'duplicate'
             state = 'deferred' if link.reply_state in ('deferred', 'review') else 'pending'
             reply_text = task.completed_work
+        elif task.status != 'in_repair':
+            return 'duplicate'
         elif not service_kind and not self._planned_mail_kind(task):
             latest = self._links(task.id).with_for_update().first()
             if received_at > (latest.revision_received_at or latest.received_at):

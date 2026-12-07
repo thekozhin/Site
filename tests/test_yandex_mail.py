@@ -633,6 +633,7 @@ def test_same_ticket_newer_workbook_replaces_description_and_all_copies_receive_
     supplement_id = '<older-supplement@example.org>'
     delayed_id = '<delayed-import@example.org>'
     closed_id = '<after-close@example.org>'
+    second_copy_id = '<second-copy-after-close@example.org>'
     updated = ('Фара ближнего света', 'Блокировка хода при открытых дверях', 'Ошибки на панели')
     mail = fake_mail(received, {
         ORIGINAL_ID: mail_message(ORIGINAL_ID, ticket, board, defects=('Фара ближнего света',)),
@@ -640,7 +641,8 @@ def test_same_ticket_newer_workbook_replaces_description_and_all_copies_receive_
         stale_id: mail_message(stale_id, ticket, board, defects=('Ошибки на панели',)),
         supplement_id: mail_message(supplement_id, 'УА160225249', board, defects=('Старый текст',)),
         delayed_id: mail_message(delayed_id, ticket, board, defects=('Ошибки на панели',)),
-        closed_id: mail_message(closed_id, ticket, board, defects=('После закрытия',)),
+        closed_id: mail_message(closed_id, ticket, board, defects=updated),
+        second_copy_id: mail_message(second_copy_id, ticket, board, defects=updated),
         wrong_sender_id: mail_message(wrong_sender_id, ticket, board, defects=('Чужое письмо',),
                                      sender='another@example.org'),
     })
@@ -678,11 +680,18 @@ def test_same_ticket_newer_workbook_replaces_description_and_all_copies_receive_
         ORIGINAL_ID, stale_id, revision_id, supplement_id,
     }
     assert requests.deliver_replies(mail, ADDRESS, task_id=task_id) == 0
+    assert sync(6, closed_id, 25)['created'] == 1
+    new_task = mod.Task.query.filter_by(status='in_repair', board_number=board).one()
+    assert new_task.id != task_id and new_task.description.splitlines() == list(updated)
+    assert sync(8, second_copy_id, 26)['linked'] == 1
+    assert sync(6, closed_id, 25)['duplicate'] == 1
+    assert mod.Task.query.count() == 2
+    assert {link.message_id for link in requests.model.query.filter_by(task_id=new_task.id)} == {closed_id, second_copy_id}
+    assert requests.deliver_replies(mail, ADDRESS, task_id=new_task.id) == 0
     assert sync(7, delayed_id, 18)['linked'] == 1
     assert requests.deliver_replies(mail, ADDRESS, task_id=task_id) == 1
     assert mail.send_reply.call_args.args[0]['In-Reply-To'] == delayed_id
-    assert sync(6, closed_id, 25)['duplicate'] == 1
-    assert mod.Task.query.one().description.splitlines() == list(updated)
+    assert mod.db.session.get(mod.Task, task_id).description.splitlines() == list(updated)
 
 
 def test_inbox_links_matching_manual_task_and_keeps_its_author(completion, monkeypatch):
