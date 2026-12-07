@@ -1707,16 +1707,18 @@ class YandexRequests:
         """Записать в журнал парк и борт с изменённым описанием."""
         self.app.logger.info('%s %s изменено описание неисправностей', park, board_number)
 
-    def _boards_for_park(self, park, boards):
-        """Проверить принадлежность бортов к парку по справочнику транспорта."""
+    def _board_membership(self, park, boards):
+        """Различить борта нужного парка и незарегистрированные номера."""
         registered = set()
+        in_park = set()
         try:
             for model in self.vehicle_models:
-                rows = self.db.session.query(model.bort).filter(model.location == park, model.bort.in_(boards)).all()
-                registered.update(board for board, in rows)
+                rows = self.db.session.query(model.bort, model.location).filter(model.bort.in_(boards)).all()
+                registered.update(board for board, _ in rows)
+                in_park.update(board for board, location in rows if location == park)
         finally:
             self.db.session.remove()
-        return registered
+        return in_park, boards - registered
 
     def _refresh_original_uids(self, candidates, known, mailbox, park, folder):
         """Обновить сохранённые UID исходных писем для поиска и отметки."""
@@ -1779,9 +1781,12 @@ class YandexRequests:
                     for key, in known:
                         candidates.pop(key)
                         counts['duplicate'] += 1
+                unknown_subjects = set()
                 if folder == INBOX and candidates:
-                    boards = self._boards_for_park(park, {item.board_number for item in candidates.values()})
-                    eligible = {key: item for key, item in candidates.items() if item.board_number in boards}
+                    subject_boards = {item.board_number for item in candidates.values()}
+                    in_park, unknown_subjects = self._board_membership(park, subject_boards)
+                    eligible = {key: item for key, item in candidates.items()
+                                if item.board_number in in_park or item.board_number in unknown_subjects}
                     counts['unknown_board'] += len(candidates) - len(eligible)
                     candidates = eligible
                 if candidates:
@@ -1798,12 +1803,20 @@ class YandexRequests:
                         if ticket.recipient.casefold() == address:
                             raise InvalidRequest('Адрес ответа совпадает с ящиком импорта.')
                     except BoardMismatch as mismatch:
+                        if item.board_number in unknown_subjects:
+                            in_park, _ = self._board_membership(park, {mismatch.workbook_board})
+                            if not in_park:
+                                counts['unknown_board'] += 1
+                                continue
                         if apply:
                             self._queue_board_mismatch(address, park, folder, item, key, mismatch)
                         counts['invalid'] += 1
                         continue
                     except InvalidRequest:
-                        counts['invalid'] += 1
+                        counts['unknown_board' if item.board_number in unknown_subjects else 'invalid'] += 1
+                        continue
+                    if item.board_number in unknown_subjects:
+                        counts['unknown_board'] += 1
                         continue
                     if apply:
                         result = self._add_task(address, park, folder, item, key, ticket)

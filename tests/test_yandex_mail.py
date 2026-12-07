@@ -507,11 +507,14 @@ def test_import_distinguishes_repair_numbers_and_skips_replies(app_ctx, caplog):
     assert {task.tag for task in mod.Task.query} == {'waiting'}
 
 
-def test_mismatched_board_gets_one_reply_and_corrected_ticket_can_be_imported(app_ctx, monkeypatch):
+@pytest.mark.parametrize('known_subject_board', [True, False])
+def test_mismatched_board_gets_one_reply_and_corrected_ticket_can_be_imported(app_ctx, monkeypatch, known_subject_board):
     mod = app_ctx
     requests = mod.yandex_requests
     monkeypatch.setenv('YANDEX_MAIL_FOLDERS', '{"14 парк":"INBOX"}')
-    mod.db.session.add_all([mod.Car(bort='162627', location=PARK), mod.Car(bort='162657', location=PARK)])
+    mod.db.session.add(mod.Car(bort='162657', location=PARK))
+    if known_subject_board:
+        mod.db.session.add(mod.Car(bort='162627', location=PARK))
     mod.db.session.commit()
     received = datetime.now(MOSCOW)
     ticket = 'УА160232806'
