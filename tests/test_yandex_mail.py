@@ -549,6 +549,48 @@ def test_mismatched_board_gets_one_reply_and_corrected_ticket_can_be_imported(ap
     assert requests.model.query.filter_by(ticket_number=ticket).one().task_id is not None
 
 
+@pytest.mark.parametrize(('suffix', 'automatic'), [('xlsx', False), ('xls', False), ('xlsx', True)])
+def test_unreadable_workbook_gets_at_most_one_auto_reply(app_ctx, monkeypatch, suffix, automatic):
+    mod = app_ctx
+    integration = mod.yandex_requests
+    monkeypatch.setenv('YANDEX_MAIL_FOLDERS', '{"14 парк":"INBOX"}')
+    board = '162723'
+    mod.db.session.add(mod.Car(bort=board, location=PARK))
+    mod.db.session.commit()
+    message = EmailMessage()
+    message['From'] = 'repair@example.org'
+    message['To'] = ADDRESS
+    message['Subject'] = board
+    message['Message-ID'] = ORIGINAL_ID
+    if automatic:
+        message['Auto-Submitted'] = 'auto-generated'
+    message.set_content('Заявка во вложении')
+    message.add_attachment(b'MOXCEL\x00\x08', maintype='application', subtype='octet-stream',
+                           filename=f'{board}.{suffix}')
+    received = datetime.now(MOSCOW)
+    mail = fake_mail(received, {ORIGINAL_ID: message.as_bytes()})
+    mail.unanswered.return_value = [[OriginalMail(b'1', ORIGINAL_ID, received, board, 42)]]
+    args = mail, ADDRESS, {PARK: 'INBOX'}, None
+
+    assert integration.import_requests(*args, apply=False)['invalid'] == 1
+    assert integration.model.query.count() == 0
+    assert integration.import_requests(*args, apply=True)['invalid'] == 1
+    assert mod.Task.query.count() == 0
+    assert integration.model.query.count() == int(not automatic)
+    if automatic:
+        assert integration.deliver_replies(mail, ADDRESS) == 0
+        mail.send_reply.assert_not_called()
+        return
+
+    assert integration.import_requests(*args, apply=True)['duplicate'] == 1
+    assert integration.deliver_replies(mail, ADDRESS) == 1
+    assert integration.deliver_replies(mail, ADDRESS) == 0
+    mail.send_reply.assert_called_once()
+    reply, = mail.send_reply.call_args.args
+    assert reply.get_content().strip() == 'Некорректная заявка, файл не открывается'
+    assert reply['In-Reply-To'] == ORIGINAL_ID
+
+
 @pytest.mark.parametrize('subject', ['162828 Новое', '162828 ДОПОЛНЕНИЕ', '162828'])
 @pytest.mark.parametrize('latest_first', [False, True])
 def test_new_mail_with_board_in_subject_replaces_description_and_gets_its_own_reply(app_ctx, subject, latest_first):

@@ -45,6 +45,7 @@ from task_import_matching import active_repairs_for_board, manual_repair_candida
 MOSCOW = ZoneInfo('Europe/Moscow')
 MAIL_TASK_AUTHOR = 'Яндекс Почта'
 BOARD_MISMATCH_REPLY = 'Название письма не совпадает с гаражным номером в заявке'
+UNREADABLE_ATTACHMENT_REPLY = 'Некорректная заявка, файл не открывается'
 INBOX = 'INBOX'
 MAX_MESSAGE_SIZE = 4 * 1024 * 1024
 MAX_WORKBOOK_SIZE = 2 * 1024 * 1024
@@ -88,13 +89,25 @@ class InvalidRequest(ValueError):
     pass
 
 
-class BoardMismatch(InvalidRequest):
-    def __init__(self, *, subject, subject_board, workbook_board, recipient):
-        super().__init__('Борт в письме и борт в Excel различаются.')
+class UnreadableWorkbook(InvalidRequest):
+    pass
+
+
+class AttachmentRejection(InvalidRequest):
+    def __init__(self, message, *, subject, board_number, recipient, reply_text):
+        super().__init__(message)
         self.subject = subject
+        self.board_number = board_number
+        self.recipient = recipient
+        self.reply_text = reply_text
+
+
+class BoardMismatch(AttachmentRejection):
+    def __init__(self, *, subject, subject_board, workbook_board, recipient):
+        super().__init__('Борт в письме и борт в Excel различаются.', subject=subject,
+                         board_number=workbook_board, recipient=recipient, reply_text=BOARD_MISMATCH_REPLY)
         self.subject_board = subject_board
         self.workbook_board = workbook_board
-        self.recipient = recipient
 
 
 @dataclass(frozen=True)
@@ -181,7 +194,9 @@ def _repair_sheet(sheet_rows):
 
 def read_repair_workbook(payload, suffix='.xlsx'):
     """Прочитать заявку из вложения XLS или XLSX с проверкой размера."""
-    if not payload or len(payload) > MAX_WORKBOOK_SIZE:
+    if not payload:
+        raise UnreadableWorkbook('Вложение Excel пустое.')
+    if len(payload) > MAX_WORKBOOK_SIZE:
         raise InvalidRequest('Размер вложения Excel превышает допустимый.')
     try:
         if suffix == '.xls':
@@ -201,7 +216,7 @@ def read_repair_workbook(payload, suffix='.xlsx'):
     except InvalidRequest:
         raise
     except Exception as exc:
-        raise InvalidRequest('Вложение не удалось прочитать как Excel.') from exc
+        raise UnreadableWorkbook('Вложение не удалось прочитать как Excel.') from exc
     if len(requests) != 1:
         raise InvalidRequest('Во вложении должна быть одна заявка на ремонт.')
     return requests[0]
@@ -257,8 +272,6 @@ def read_repair_message(raw, original):
         attachment, name = workbooks[0]
     else:
         raise InvalidRequest('Нужно одно вложение .xls или .xlsx с номером борта из темы.')
-    ticket, sheet_board, description = read_repair_workbook(attachment.get_payload(decode=True), name.suffix.lower())
-
     address_headers = message.get_all('Reply-To') or message.get_all('From') or []
     addresses = getattr(address_headers[0], 'addresses', ()) if len(address_headers) == 1 else ()
     if len(addresses) != 1 or not addresses[0].username or not addresses[0].domain:
@@ -266,8 +279,16 @@ def read_repair_message(raw, original):
     recipient = addresses[0].addr_spec
     if not recipient.isascii() or len(recipient) > 254 or any(ord(c) < 32 for c in recipient):
         raise InvalidRequest('Письмо содержит неподдерживаемый адрес для ответа.')
+    automatic = str(message.get('Auto-Submitted', 'no')).strip().casefold() != 'no'
+    try:
+        ticket, sheet_board, description = read_repair_workbook(attachment.get_payload(decode=True), name.suffix.lower())
+    except UnreadableWorkbook as exc:
+        if automatic:
+            raise
+        raise AttachmentRejection(str(exc), subject=subject, board_number=board,
+                                  recipient=recipient, reply_text=UNREADABLE_ATTACHMENT_REPLY) from exc
     if sheet_board != board:
-        if str(message.get('Auto-Submitted', 'no')).strip().casefold() != 'no':
+        if automatic:
             raise InvalidRequest('На автоматическое письмо ответ не отправляется.')
         raise BoardMismatch(subject=subject, subject_board=board, workbook_board=sheet_board, recipient=recipient)
     if not matching:
@@ -1501,7 +1522,7 @@ class YandexRequests:
                 continue
             try:
                 ticket = read_repair_message(mail.download(folder, item), item)
-            except BoardMismatch:
+            except AttachmentRejection:
                 continue
             except InvalidRequest:
                 if not planned_kind:
@@ -1787,24 +1808,24 @@ class YandexRequests:
         if self.db.session.dirty:
             self.db.session.commit()
 
-    def _queue_board_mismatch(self, address, park, folder, original, key, mismatch):
+    def _queue_attachment_rejection(self, address, park, folder, original, key, rejection):
         """Сохранить автоответ отдельно от заявок, с уникальным ключом исходного письма."""
-        if mismatch.recipient.casefold() == address:
+        if rejection.recipient.casefold() == address:
             return
 
         # Служебный номер не совпадёт с действительным номером заявки, если её перешлют с исправлением.
         self.db.session.add(self.model(
             task_id=None, mailbox=address, park=park, folder=folder, message_key=key,
-            ticket_number=f'wrong-{key[:34]}', board_number=mismatch.workbook_board,
-            message_id=original.message_id, recipient=mismatch.recipient, subject=mismatch.subject,
+            ticket_number=f'wrong-{key[:34]}', board_number=rejection.board_number,
+            message_id=original.message_id, recipient=rejection.recipient, subject=rejection.subject,
             received_at=original.received_at.astimezone(MOSCOW).replace(tzinfo=None),
             imap_uid=int(original.uid), imap_uid_validity=original.uid_validity,
-            reply_state='pending', reply_text=BOARD_MISMATCH_REPLY,
+            reply_state='pending', reply_text=rejection.reply_text,
         ))
         try:
             self.db.session.commit()
-            self.app.logger.info('%s %s поставлен в очередь автоответ: номер в теме %s',
-                                 park, mismatch.workbook_board, mismatch.subject_board)
+            self.app.logger.info('%s %s поставлен в очередь автоответ: %s',
+                                 park, rejection.board_number, rejection.reply_text)
         except IntegrityError:
             self.db.session.rollback()
             if self.db.session.get(self.model, key) is None:
@@ -1850,14 +1871,14 @@ class YandexRequests:
                         ticket = read_repair_message(mail.download(folder, item), item)
                         if ticket.recipient.casefold() == address:
                             raise InvalidRequest('Адрес ответа совпадает с ящиком импорта.')
-                    except BoardMismatch as mismatch:
+                    except AttachmentRejection as rejection:
                         if item.board_number in unknown_subjects:
-                            in_park, _ = self._board_membership(park, {mismatch.workbook_board})
+                            in_park, _ = self._board_membership(park, {rejection.board_number})
                             if not in_park:
                                 counts['unknown_board'] += 1
                                 continue
                         if apply:
-                            self._queue_board_mismatch(address, park, folder, item, key, mismatch)
+                            self._queue_attachment_rejection(address, park, folder, item, key, rejection)
                         counts['invalid'] += 1
                         continue
                     except InvalidRequest:
