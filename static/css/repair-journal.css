@@ -395,8 +395,13 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .shift-metric-pair > div:nth-child(2) { border-left: 1px solid var(--journal-line); padding-left: .65rem; }
 .shift-ktg { flex-direction: row; flex-wrap: wrap; column-gap: .75rem; }
 .shift-ktg > div:first-child strong { color: var(--journal-blue); }
-.shift-repair-plan { border-inline-start: 1px solid var(--journal-line); padding-inline-start: .75rem; }
-.shift-plan-values { display: flex; align-items: baseline; flex-wrap: wrap; gap: .35rem; }
+.shift-repair-plan {
+    margin-inline-start: auto;
+    border-inline-start: 1px solid var(--journal-line);
+    padding-inline-start: .75rem;
+    text-align: end;
+}
+.shift-plan-values { display: flex; justify-content: flex-end; align-items: baseline; flex-wrap: wrap; gap: .35rem; }
 .shift-plan-values > span { white-space: nowrap; }
 .shift-plan-divider { color: var(--journal-muted); }
 .shift-plan-fact.shift-plan-ok { color: #176245; }
