@@ -11,7 +11,7 @@ from incontrol import incontrol_now
 def index_client(app_ctx):
     mod = app_ctx
     user = mod.User(username='live-index', password='unused', full_name='Тест',
-                    company='Сетранс', allowed_parks=['14 парк', '1 парк'])
+                    company='Сетранс', allowed_parks=['14 парк', '1 парк', '18 парк'])
     mod.db.session.add(user)
     for board, park in [('164076', '14 парк'), ('164077', '14 парк'), ('100001', '1 парк')]:
         mod.db.session.add(mod.Task(board_number=board, park=park, status='in_repair',
@@ -21,7 +21,7 @@ def index_client(app_ctx):
     with client.session_transaction() as sess:
         sess['_user_id'] = str(user.id)
         sess['_fresh'] = True
-        sess['available_parks'] = ['14 парк', '1 парк']
+        sess['available_parks'] = ['14 парк', '1 парк', '18 парк']
         sess['selected_park'] = '14 парк'
     assert client.get('/').status_code == 200
     return mod, client, user.id
@@ -91,6 +91,41 @@ def test_partial_returns_only_current_park_and_no_forms(index_client):
     assert 'no-store' in response.headers['Cache-Control']
     assert 'X-Index-Refresh' in response.headers['Vary']
     assert 'Set-Cookie' not in response.headers
+
+
+def test_repair_plan_counts_distinct_boards_and_colors_the_threshold(index_client):
+    mod, client, _ = index_client
+    tasks = [
+        ('164076', 'in_work'), ('164080', 'to'), ('164081', 'no_request'), ('164082', 'success'),
+    ]
+    tasks.extend((str(board), 'in_work') for board in range(165000, 165010))
+    for board, tag in tasks:
+        mod.db.session.add(mod.Task(
+            board_number=board, park='14 парк', description='Ремонт', status='in_repair', tag=tag,
+        ))
+    mod.db.session.commit()
+
+    for html in (client.get('/').text, refresh(client).get_json()['counters_html']):
+        assert 'План <strong>12</strong>' in html
+        assert 'shift-plan-fact shift-plan-ok">12</strong>' in html
+
+    mod.db.session.add(mod.Task(
+        board_number='165010', park='14 парк', description='Ремонт', status='in_repair', tag='in_work',
+    ))
+    mod.db.session.commit()
+    assert 'shift-plan-fact shift-plan-over">13</strong>' in refresh(client).get_json()['counters_html']
+
+    with client.session_transaction() as sess:
+        sess['selected_park'] = '1 парк'
+    html = refresh(client).get_json()['counters_html']
+    assert 'План <strong>20</strong>' in html
+    assert 'shift-plan-fact shift-plan-ok">1</strong>' in html
+
+    with client.session_transaction() as sess:
+        sess['selected_park'] = '18 парк'
+    html = refresh(client).get_json()['counters_html']
+    assert 'План <strong>4</strong>' in html
+    assert 'shift-plan-fact shift-plan-ok">0</strong>' in html
 
 
 def test_contract_labels_show_digits_in_full_and_live_repair_rows(index_client):

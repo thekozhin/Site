@@ -11,11 +11,24 @@
         <div><span class="shift-label">Отработанных</span><strong>{{ completed_tasks_count }}</strong></div>
     </div>
     <div class="shift-metric shift-ktg">
-        <span class="shift-label">КТГ парка</span>
-        {% if ktg_park is not none %}
-            <strong>{{ ktg_park }} %</strong>
-        {% else %}
-            <strong aria-label="Данных КТГ нет">—</strong>
+        <div>
+            <span class="shift-label">КТГ парка</span>
+            {% if ktg_park is not none %}
+                <strong>{{ ktg_park }} %</strong>
+            {% else %}
+                <strong aria-label="Данных КТГ нет">—</strong>
+            {% endif %}
+        </div>
+        {% if repair_plan is defined and repair_plan is not none %}
+            {% set over_plan = repair_fact > repair_plan %}
+            <div class="shift-repair-plan">
+                <span class="shift-label">Остаток бортов</span>
+                <div class="shift-plan-values">
+                    <span>План <strong>{{ repair_plan }}</strong></span>
+                    <span class="shift-plan-divider" aria-hidden="true">/</span>
+                    <span>Факт <strong class="shift-plan-fact {{ 'shift-plan-over' if over_plan else 'shift-plan-ok' }}">{{ repair_fact }}</strong><span class="visually-hidden">, {{ 'выше плана' if over_plan else 'в пределах плана' }}</span></span>
+                </div>
+            </div>
         {% endif %}
     </div>
 </div>

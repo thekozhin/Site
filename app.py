@@ -363,6 +363,14 @@ PARK_NAME = {
     '18 парк': "Ясенево",
 }
 
+# План по колонке «Ремонт ТС» для станций СЭТ, сверено 09.12.2026.
+REPAIR_PLAN_BY_STATION = {
+    'Коньково': 20,
+    'Теплый Стан': 12,
+    'Красная Пахра': 10,
+    'Ясенево': 4,
+}
+
 # для объяденения парков
 PARK_GROUPS = {
     '1 парк': ['1 парк', '14 парк'],
@@ -1522,6 +1530,8 @@ def index():
     # Подчет в работе(не учитывает без заявки и ТО)
     not_all_tasks = [t for t in tasks if t.tag not in ('to','no_request','success')]
     not_all = len(not_all_tasks)
+    repair_plan = REPAIR_PLAN_BY_STATION.get(PARK_NAME.get(selected_park))
+    repair_fact = len({task.board_number for task in not_all_tasks if task.board_number})
     
     diesel_count = sum(1 for t in tasks if t.type_ts == 'Автобус')
     elbus_count = sum(1 for t in tasks if t.type_ts == 'Электробус')
@@ -1690,6 +1700,8 @@ def index():
         index_yesterday=(now - timedelta(days=1)).strftime('%Y-%m-%d'),
         tasks=tasks,
         ktg_park=ktg_park,
+        repair_plan=repair_plan,
+        repair_fact=repair_fact,
         cars=cars_data,
         elcars=elcars_data,
         selected_park=selected_park,
