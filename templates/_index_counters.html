@@ -19,14 +19,18 @@
                 <strong aria-label="Данных КТГ нет">—</strong>
             {% endif %}
         </div>
-        {% if repair_plan is defined and repair_plan is not none %}
-            {% set over_plan = repair_fact > repair_plan %}
+        {% if repair_station %}
             <div class="shift-repair-plan">
                 <span class="shift-label">Остаток бортов</span>
                 <div class="shift-plan-values">
-                    <span>План <strong>{{ repair_plan }}</strong></span>
+                    <span>План <strong>{{ repair_plan if repair_plan is not none else '—' }}</strong></span>
                     <span class="shift-plan-divider" aria-hidden="true">/</span>
-                    <span>Факт <strong class="shift-plan-fact {{ 'shift-plan-over' if over_plan else 'shift-plan-ok' }}">{{ repair_fact }}</strong><span class="visually-hidden">, {{ 'выше плана' if over_plan else 'в пределах плана' }}</span></span>
+                    {% if repair_plan is not none %}
+                        {% set over_plan = repair_fact > repair_plan %}
+                        <span>Факт <strong class="shift-plan-fact {{ 'shift-plan-over' if over_plan else 'shift-plan-ok' }}">{{ repair_fact }}</strong><span class="visually-hidden">, {{ 'выше плана' if over_plan else 'в пределах плана' }}</span></span>
+                    {% else %}
+                        <span>Факт <strong>{{ repair_fact }}</strong></span>
+                    {% endif %}
                 </div>
             </div>
         {% endif %}

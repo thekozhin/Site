@@ -3,6 +3,7 @@ from logging.handlers import RotatingFileHandler
 import threading
 import time as _time
 import math
+from pathlib import Path
 
 import io
 import os
@@ -56,11 +57,13 @@ from openpyxl.styles import Font, Alignment, Border, Side
 from zoneinfo import ZoneInfo
 from yandex_mail import MAIL_TASK_AUTHOR, MailError, YandexRequests
 from task_import_matching import active_repairs_for_board
+from repair_plan import fetch_repair_plans, read_repair_plans, save_repair_plans
 
 
 load_dotenv()
 
 application = Flask(__name__)
+application.config['REPAIR_PLAN_CACHE_PATH'] = Path(application.instance_path) / 'repair-plan.json'
 DISABLED_PARKS = os.getenv('DISABLED_PARKS', '').split(',')
 # Секретный ключ обязателен: без него сессии можно подделать.
 # Если переменная не задана - падаем при старте, а не работаем с известным ключом.
@@ -361,14 +364,6 @@ PARK_NAME = {
     '14 парк': 'Теплый Стан',
     'Красная Пахра': "Красная Пахра",
     '18 парк': "Ясенево",
-}
-
-# План по колонке «Ремонт ТС» для станций СЭТ, сверено 09.12.2026.
-REPAIR_PLAN_BY_STATION = {
-    'Коньково': 20,
-    'Теплый Стан': 12,
-    'Красная Пахра': 10,
-    'Ясенево': 4,
 }
 
 # для объяденения парков
@@ -1530,7 +1525,9 @@ def index():
     # Подчет в работе(не учитывает без заявки и ТО)
     not_all_tasks = [t for t in tasks if t.tag not in ('to','no_request','success')]
     not_all = len(not_all_tasks)
-    repair_plan = REPAIR_PLAN_BY_STATION.get(PARK_NAME.get(selected_park))
+    repair_station = PARK_NAME.get(selected_park)
+    repair_plans = read_repair_plans(application.config['REPAIR_PLAN_CACHE_PATH'], now.date()) if repair_station else None
+    repair_plan = repair_plans.get(repair_station) if repair_plans is not None else None
     repair_fact = len({task.board_number for task in not_all_tasks if task.board_number})
     
     diesel_count = sum(1 for t in tasks if t.type_ts == 'Автобус')
@@ -1700,6 +1697,7 @@ def index():
         index_yesterday=(now - timedelta(days=1)).strftime('%Y-%m-%d'),
         tasks=tasks,
         ktg_park=ktg_park,
+        repair_station=repair_station,
         repair_plan=repair_plan,
         repair_fact=repair_fact,
         cars=cars_data,
@@ -6199,6 +6197,33 @@ def checkpoints():
     
 
 # -------------ТРИГГЕРЫ--------------------------------------------------------------------------------------------
+def sync_repair_plan():
+    day = datetime.now(tz).date()
+    path = application.config['REPAIR_PLAN_CACHE_PATH']
+    if read_repair_plans(path, day) is not None:
+        return True
+
+    email, password = os.getenv('KTG_PLAN_EMAIL'), os.getenv('KTG_PLAN_PASSWORD')
+    if not email or not password:
+        return False
+    try:
+        plans = fetch_repair_plans(day, email, password, set(PARK_NAME.values()))
+        save_repair_plans(path, day, plans)
+    except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as error:
+        application.logger.warning('План ремонта на %s не получен (%s)', day, type(error).__name__)
+        return False
+    application.logger.info('План ремонта обновлён на %s', day)
+    return True
+
+
+@application.cli.command('sync-repair-plan')
+def sync_repair_plan_command():
+    """Получить план ремонта на текущую московскую дату."""
+    if not sync_repair_plan():
+        raise click.ClickException('План ремонта не обновлён. Проверьте KTG_PLAN_EMAIL, KTG_PLAN_PASSWORD и журнал.')
+    click.echo('План ремонта на сегодня доступен.')
+
+
 def add_scheduler_job(job_id, func, trigger, *, misfire_grace_time=1800):
     scheduler.add_job(
         func,
@@ -6220,6 +6245,12 @@ def start_scheduler():
     register_fleet_sync_jobs(add_scheduler_job, CronTrigger, tz)
 
     scheduler.configure(timezone=tz)
+    if os.getenv('KTG_PLAN_EMAIL') and os.getenv('KTG_PLAN_PASSWORD'):
+        # После успешной загрузки сегодняшний файл используется до смены даты.
+        scheduler.add_job(
+            sync_repair_plan, IntervalTrigger(minutes=15, timezone=tz),
+            id='sync_repair_plan', next_run_time=datetime.now(tz), max_instances=1, coalesce=True,
+        )
     add_scheduler_job("save_7", scheduled_save_7, CronTrigger(day_of_week='*', hour=7, minute=15, timezone=tz))
     add_scheduler_job("save_830", scheduled_save_830, CronTrigger(day_of_week='*', hour=8, minute=30, timezone=tz))
     add_scheduler_job("save_830_contracts_8", scheduled_save_830_contracts_8, CronTrigger(hour=8, minute=0, timezone=tz))

@@ -93,8 +93,13 @@ def test_partial_returns_only_current_park_and_no_forms(index_client):
     assert 'Set-Cookie' not in response.headers
 
 
-def test_repair_plan_counts_distinct_boards_and_colors_the_threshold(index_client):
+def test_repair_plan_counts_distinct_boards_and_colors_the_threshold(index_client, monkeypatch, tmp_path):
     mod, client, _ = index_client
+    path = tmp_path / 'repair-plan.json'
+    monkeypatch.setitem(mod.application.config, 'REPAIR_PLAN_CACHE_PATH', path)
+    day = incontrol_now().date()
+    plans = {'Теплый Стан': 12, 'Коньково': 20, 'Ясенево': 4}
+    mod.save_repair_plans(path, day, plans)
     tasks = [
         ('164076', 'in_work'), ('164080', 'to'), ('164081', 'no_request'), ('164082', 'success'),
     ]
@@ -126,6 +131,36 @@ def test_repair_plan_counts_distinct_boards_and_colors_the_threshold(index_clien
     html = refresh(client).get_json()['counters_html']
     assert 'План <strong>4</strong>' in html
     assert 'shift-plan-fact shift-plan-ok">0</strong>' in html
+
+    mod.save_repair_plans(path, day - timedelta(days=1), plans)
+    html = refresh(client).get_json()['counters_html']
+    assert 'План <strong>—</strong>' in html
+    assert 'Факт <strong>0</strong>' in html
+    assert 'shift-plan-fact' not in html
+
+
+def test_repair_plan_sync_retries_and_caches_only_success(app_ctx, monkeypatch, tmp_path):
+    mod = app_ctx
+    path = tmp_path / 'repair-plan.json'
+    monkeypatch.setitem(mod.application.config, 'REPAIR_PLAN_CACHE_PATH', path)
+    monkeypatch.setenv('KTG_PLAN_EMAIL', 'test@example.com')
+    monkeypatch.setenv('KTG_PLAN_PASSWORD', 'test-password')
+    attempts = []
+
+    def fetch(day, email, password, stations):
+        attempts.append(day)
+        assert 'Ясенево' in stations
+        if len(attempts) == 1:
+            raise mod.requests.Timeout()
+        return {'Ясенево': 0, 'Теплый Стан': None}
+
+    monkeypatch.setattr(mod, 'fetch_repair_plans', fetch)
+    assert not mod.sync_repair_plan()
+    assert not path.exists()
+    assert mod.sync_repair_plan()
+    assert mod.sync_repair_plan()
+    assert len(attempts) == 2
+    assert mod.read_repair_plans(path, attempts[-1]) == {'Ясенево': 0, 'Теплый Стан': None}
 
 
 def test_contract_labels_show_digits_in_full_and_live_repair_rows(index_client):
