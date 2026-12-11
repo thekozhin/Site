@@ -18,15 +18,15 @@
                             {% if search_term %}
                                 <input type="hidden" name="search" value="{{ search_term }}">
                             {% endif %}
-                            <label for="archiveDateFrom">С</label>
-                            <input id="archiveDateFrom" type="date" class="form-control form-control-sm"
-                                   name="date_from" value="{{ request.args.get('date_from', '') }}">
-                            <label for="archiveDateTo">по</label>
-                            <input id="archiveDateTo" type="date" class="form-control form-control-sm"
-                                   name="date_to" value="{{ request.args.get('date_to', '') }}">
-                            <button type="submit" class="btn btn-sm btn-outline-secondary" title="Применить период" aria-label="Применить период">
-                                <i class="bi bi-funnel" aria-hidden="true"></i>
-                            </button>
+{#                            <label for="archiveDateFrom">С</label>#}
+{#                            <input id="archiveDateFrom" type="date" class="form-control form-control-sm"#}
+{#                                   name="date_from" value="{{ request.args.get('date_from', '') }}">#}
+{#                            <label for="archiveDateTo">по</label>#}
+{#                            <input id="archiveDateTo" type="date" class="form-control form-control-sm"#}
+{#                                   name="date_to" value="{{ request.args.get('date_to', '') }}">#}
+{#                            <button type="submit" class="btn btn-sm btn-outline-secondary"  aria-label="Применить период">#}
+{#                                <i class="bi bi-funnel" aria-hidden="true"></i>#}
+{#                            </button>#}
                             {% if request.args.get('date_from') or request.args.get('date_to') %}
                                 <a href="{{ url_for('about', search=search_term or none) }}" class="btn btn-sm btn-outline-secondary"
                                    title="Сбросить период" aria-label="Сбросить период">
@@ -45,8 +45,8 @@
                         <thead>
                             <tr>
                                 <th scope="col">Борт · VIN · Госномер</th>
-                                <th scope="col">Причина обращения / Результат</th>
-                                <th scope="col" class="archive-closed-heading">Закрытие</th>
+                                <th scope="col">Причина обращения · Результат</th>
+                                <th scope="col" class="archive-closed-heading">Закрытие · Автор</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -134,10 +134,10 @@
                                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
                             </div>
                             <div class="modal-body">
-                                <label for="archiveExportType" class="form-label">Период считать</label>
+{#                                <label for="archiveExportType" class="form-label">Период считать</label>#}
                                 <select id="archiveExportType" class="form-select mb-3" name="filter_type">
-                                    <option value="created">По созданию</option>
-                                    <option value="completed">По закрытию</option>
+                                    <option value="created">По созданию заявки</option>
+                                    <option value="completed">По закрытию заявки</option>
                                 </select>
                                 <div class="row g-2">
                                     <div class="col-sm-8">
