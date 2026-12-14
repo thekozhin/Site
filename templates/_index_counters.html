@@ -2,7 +2,11 @@
     <div class="shift-metric">
         <span class="shift-label">Всего заявок</span>
         <div class="shift-values">
-            <strong>{{ in_repair_count }}</strong>
+            <button class="shift-top-trigger" type="button" data-bs-toggle="modal"
+                    data-bs-target="#repairWorkTopModal" aria-label="Всего заявок: {{ in_repair_count }}. Открыть топ работ"
+                    {% if not selected_park %}disabled{% endif %}>
+                <strong>{{ in_repair_count }}</strong>
+            </button>
             <strong class="shift-excluded" title="Без ТО, заявок со статусом «Нет заявки» и готовых">{{ not_all }}</strong>
         </div>
     </div>

@@ -3,6 +3,7 @@ from logging.handlers import RotatingFileHandler
 import threading
 import time as _time
 import math
+from collections import Counter
 from pathlib import Path
 
 import io
@@ -56,7 +57,7 @@ from dotenv import load_dotenv
 from openpyxl.styles import Font, Alignment, Border, Side
 from zoneinfo import ZoneInfo
 from yandex_mail import MAIL_TASK_AUTHOR, MailError, YandexRequests
-from task_import_matching import active_repairs_for_board
+from task_import_matching import active_repairs_for_board, split_repair_description
 from repair_plan import fetch_repair_plans, read_repair_plans, save_repair_plans
 
 
@@ -1447,6 +1448,54 @@ def index_csrf_token():
     return response
 
 
+def repair_shift_bounds(now):
+    start = now.replace(hour=8, minute=0, second=0, microsecond=0)
+    if now < start:
+        start -= timedelta(days=1)
+    return start, start + timedelta(days=1)
+
+
+def top_repair_work(descriptions):
+    counts = Counter()
+    labels = {}
+    for (description,) in descriptions:
+        works = set()
+        for item in split_repair_description(description or ''):
+            label = ' '.join(item.split())
+            key = label.casefold().replace('ё', 'е').rstrip('.')
+            if key:
+                works.add(key)
+                labels.setdefault(key, label)
+        counts.update(works)
+    return [(labels[key], counts[key]) for key in sorted(counts, key=lambda key: (-counts[key], key))[:10]]
+
+
+@application.get('/index/repair-work-top')
+@login_required
+def index_repair_work_top():
+    if current_user.company != 'Сетранс':
+        abort(403)
+    available_parks = session.get('available_parks', [])
+    park = session.get('selected_park') or next(iter(available_parks), None)
+    if not park or park not in available_parks:
+        abort(403)
+    if request.args.get('park') != park:
+        abort(409)
+
+    shift_start, shift_end = repair_shift_bounds(datetime.now(tz))
+    descriptions = Task.query.filter_by(park=park).with_entities(Task.description)
+    current = descriptions.filter(Task.status == 'in_repair').all()
+    shift = descriptions.filter(Task.created_at >= shift_start, Task.created_at < shift_end).all()
+    response = make_response(render_template(
+        '_index_repair_work_top.html',
+        current_top=top_repair_work(current),
+        shift_top=top_repair_work(shift),
+        shift_start=shift_start, shift_end=shift_end,
+    ))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @application.route('/index')
 @application.route('/')
 def index():
@@ -1473,13 +1522,7 @@ def index():
     now = datetime.now(tz)
 
     # Расчет смены 08:00 - 08:00
-    today_8am = now.replace(hour=8, minute=0, second=0, microsecond=0)
-    if now < today_8am:
-        shift_start = today_8am - timedelta(days=1)
-        shift_end = today_8am
-    else:
-        shift_start = today_8am
-        shift_end = today_8am + timedelta(days=1)
+    shift_start, shift_end = repair_shift_bounds(now)
 
     # 4. Базовый фильтр по парку (универсальный)
     def apply_park_filter(q):

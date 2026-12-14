@@ -203,4 +203,35 @@ class IndexLiveUpdates {
 document.addEventListener('DOMContentLoaded', () => {
     const root = document.getElementById('indexLiveView');
     if (root) window.indexLiveUpdates = new IndexLiveUpdates(root);
+
+    const modal = document.getElementById('repairWorkTopModal');
+    if (!modal) return;
+    const body = modal.querySelector('.modal-body');
+    let request;
+    modal.addEventListener('show.bs.modal', async () => {
+        request?.abort();
+        const controller = new AbortController();
+        request = controller;
+        body.textContent = 'Загрузка…';
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        try {
+            const response = await fetch(modal.dataset.url, {signal: controller.signal});
+            if (request !== controller) return;
+            if (response.status === 409) {
+                body.textContent = 'Выбранный парк изменился. Обновите страницу.';
+                return;
+            }
+            if (!response.ok || response.redirected) throw new Error();
+            const html = await response.text();
+            if (request === controller) body.innerHTML = html;
+        } catch {
+            if (request === controller) body.textContent = 'Не удалось загрузить топ работ. Откройте окно ещё раз.';
+        } finally {
+            clearTimeout(timeout);
+        }
+    });
+    modal.addEventListener('hide.bs.modal', () => {
+        request?.abort();
+        request = null;
+    });
 });

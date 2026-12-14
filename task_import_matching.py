@@ -25,11 +25,16 @@ def _words(value):
     return tuple(_WORDS.findall(value.casefold().replace('ё', 'е')))
 
 
-def _items(description):
+def split_repair_description(description):
+    """Вернуть отдельные позиции из описания заявки."""
     for fragment in _SEPARATORS.split(description):
         fragment = fragment.strip()
-        if not fragment:
-            continue
+        if fragment:
+            yield fragment
+
+
+def _items(description):
+    for fragment in split_repair_description(description):
         prefix, separator, remainder = fragment.partition('.')
         defect = remainder if separator and ' '.join(_words(prefix)) in _SYSTEMS else fragment
         words = _words(defect)

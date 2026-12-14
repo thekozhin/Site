@@ -22,6 +22,19 @@
                 </div>
                 <div id="indexCounters">{% include '_index_counters.html' %}</div>
 
+                <div class="modal fade" id="repairWorkTopModal" tabindex="-1" aria-hidden="true"
+                     aria-labelledby="repairWorkTopTitle" data-url="{{ url_for('index_repair_work_top', park=selected_park) }}">
+                    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h2 class="modal-title h5" id="repairWorkTopTitle">Топ 10 работ · {{ selected_park }}</h2>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+                            </div>
+                            <div class="modal-body" aria-live="polite"></div>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="small text-muted mt-2" id="indexRefreshStatus" role="status" aria-live="polite"></div>
 
                 <!-- Модальное окно для ввода деталей ОЗЧ -->
@@ -129,7 +142,7 @@
                 </section>
             </div>
 
-            <script src="{{ url_for('static', filename='js/index-live.js', v='journal-local-4') }}"></script>
+            <script src="{{ url_for('static', filename='js/index-live.js', v='journal-local-5') }}"></script>
             <script>
                 function onTaskClick(selector, handler) {
                     document.getElementById('taskList').addEventListener('click', function (event) {

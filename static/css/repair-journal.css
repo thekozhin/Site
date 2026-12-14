@@ -390,6 +390,19 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .shift-label { display: block; color: var(--journal-muted); font-size: .73rem; font-weight: 620; }
 .shift-metric strong { font-size: 1.05rem; line-height: 1.24; font-weight: 700; font-variant-numeric: tabular-nums; }
 .shift-values { display: flex; align-items: baseline; gap: .5rem; }
+.shift-top-trigger {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--journal-blue);
+    text-decoration: underline dotted;
+    text-underline-offset: .2em;
+}
+.shift-top-trigger:hover { text-decoration-style: solid; }
+.repair-work-top-list { padding-inline-start: 1.5rem; overflow-wrap: anywhere; }
+.repair-work-top-list li { padding-block: .4rem; border-bottom: 1px solid var(--journal-line); }
+.repair-work-top-list li > div { display: flex; justify-content: space-between; gap: .75rem; }
+.repair-work-top-list strong { font-variant-numeric: tabular-nums; }
 .shift-metric .shift-excluded { font-size: .85rem; color: #a32f3c; }
 .shift-metric-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
 .shift-metric-pair > div:nth-child(2) { border-left: 1px solid var(--journal-line); padding-left: .65rem; }

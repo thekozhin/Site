@@ -84,7 +84,7 @@ def test_partial_returns_only_current_park_and_no_forms(index_client):
     assert data['park'] == '14 парк'
     assert '164076' in data['tasks_html']
     assert '100001' not in data['tasks_html']
-    assert re.search(r'Всего заявок</span>\s*<div class="shift-values">\s*<strong>2</strong>', data['counters_html'])
+    assert 'aria-label="Всего заявок: 2. Открыть топ работ"' in data['counters_html']
     assert '<form' not in data['tasks_html']
     assert '<script' not in data['tasks_html']
     assert 'commentModal' not in data['tasks_html']
@@ -137,6 +137,52 @@ def test_repair_plan_counts_distinct_boards_and_colors_the_threshold(index_clien
     assert 'План <strong>—</strong>' in html
     assert 'Факт <strong>0</strong>' in html
     assert 'shift-plan-fact' not in html
+
+
+def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch):
+    mod, client, _ = index_client
+    shift_start = mod.tz.localize(datetime(2026, 12, 13, 8))
+    shift_end = shift_start + timedelta(days=1)
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, timezone=None):
+            return shift_end - timedelta(minutes=1)
+
+    monkeypatch.setattr(mod, 'datetime', FrozenDatetime)
+    assert mod.repair_shift_bounds(FrozenDatetime.now()) == (shift_start, shift_end)
+    assert mod.repair_shift_bounds(shift_end)[0] == shift_end
+    mod.Task.query.delete()
+    cases = [
+        ('in_repair', 'Проверка дверей; Замена лампы / замена лампы', shift_start, '14 парк'),
+        ('completed', 'Замена лампы', shift_start, '14 парк'),
+        ('in_repair', 'Проверка дверей', shift_start - timedelta(seconds=1), '14 парк'),
+        ('completed', 'Следующая смена', shift_end, '14 парк'),
+        ('in_repair', 'Другой парк', shift_start, '1 парк'),
+    ]
+    for number, (status, description, created_at, park) in enumerate(cases, start=165000):
+        mod.db.session.add(mod.Task(
+            board_number=str(number), status=status, description=description, created_at=created_at, park=park,
+        ))
+    mod.db.session.commit()
+
+    url = '/index/repair-work-top'
+    response = client.get(url, query_string={'park': '14 парк'})
+    assert response.status_code == 200
+    assert response.headers['Cache-Control'] == 'no-store'
+    current, shift = response.text.split('За текущую смену')
+    assert '13.12 08:00 — 14.12 08:00 МСК' in shift
+    assert 'Проверка дверей</span><strong aria-label="2 заявок">' in current
+    assert 'Проверка дверей</span><strong aria-label="1 заявок">' in shift
+    assert 'Замена лампы</span><strong aria-label="1 заявок">' in current
+    assert 'Замена лампы</span><strong aria-label="2 заявок">' in shift
+    assert 'Следующая смена' not in response.text and 'Другой парк' not in response.text
+    assert client.get(url, query_string={'park': '1 парк'}).status_code == 409
+    with client.session_transaction() as session:
+        session['selected_park'] = '1 парк'
+    other_park = client.get(url, query_string={'park': '1 парк'})
+    assert 'Другой парк' in other_park.text and 'Замена лампы' not in other_park.text
+    assert len(mod.top_repair_work([(f'Работа {i}',) for i in range(15)])) == 10
 
 
 def test_repair_plan_sync_retries_and_caches_only_success(app_ctx, monkeypatch, tmp_path):
@@ -236,7 +282,7 @@ def test_new_and_completed_tasks_update_list_and_counters(index_client):
     data = refresh(client).get_json()
     assert '164076' not in data['tasks_html']
     assert '164088' in data['tasks_html']
-    assert re.search(r'Всего заявок</span>\s*<div class="shift-values">\s*<strong>2</strong>', data['counters_html'])
+    assert 'aria-label="Всего заявок: 2. Открыть топ работ"' in data['counters_html']
     assert 'Закрытых</span><strong>1</strong>' in data['counters_html']
 
 
@@ -273,7 +319,7 @@ def test_empty_list_is_a_valid_refresh(index_client):
     mod.db.session.commit()
     data = refresh(client).get_json()
     assert 'data-task-id=' not in data['tasks_html']
-    assert re.search(r'Всего заявок</span>\s*<div class="shift-values">\s*<strong>0</strong>', data['counters_html'])
+    assert 'aria-label="Всего заявок: 0. Открыть топ работ"' in data['counters_html']
 
 
 def test_changed_session_park_is_identified_in_response(index_client):

@@ -1,0 +1,19 @@
+<div class="row gy-3">
+    {% for title, works in (('Сейчас в ремонте', current_top), ('За текущую смену', shift_top)) %}
+        <section class="col-12 col-sm-6 repair-work-top">
+            <h3 class="h6 mb-1">{{ title }}</h3>
+            {% if loop.last %}
+                <p class="text-muted small mb-2">{{ shift_start.strftime('%d.%m %H:%M') }} — {{ shift_end.strftime('%d.%m %H:%M') }} МСК</p>
+            {% endif %}
+            {% if works %}
+                <ol class="repair-work-top-list mb-0">
+                    {% for label, count in works %}
+                        <li><div><span>{{ label }}</span><strong aria-label="{{ count }} заявок">{{ count }}</strong></div></li>
+                    {% endfor %}
+                </ol>
+            {% else %}
+                <p class="text-muted small mb-0">Заявок нет</p>
+            {% endif %}
+        </section>
+    {% endfor %}
+</div>
