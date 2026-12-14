@@ -1883,6 +1883,7 @@ def about():
             vehicles_by_vin.update({vehicle.vin: vehicle for vehicle in vehicles if vehicle.vin})
             vehicles_by_board.update({(vehicle.bort, vehicle.location): vehicle for vehicle in vehicles})
 
+    mail_numbers = yandex_requests.ticket_numbers_for_tasks([task.id for task in paginated_tasks.items])
     for task in paginated_tasks.items:
         vehicle = (
             vehicles_by_vin.get(task.vin) if task.vin
@@ -1890,6 +1891,9 @@ def about():
         )
         task.vehicle_vin = task.vin or (vehicle.vin if vehicle else None)
         task.vehicle_gos_number = vehicle.gos_number if vehicle else None
+        task.archive_request_numbers = [*mail_numbers.get(task.id, ())]
+        if task.incontrol_task_id:
+            task.archive_request_numbers.append(str(task.incontrol_task_id))
 
     # 6. Формирование ответа без лишних переменных
     return render_template(

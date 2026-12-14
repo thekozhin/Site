@@ -1395,6 +1395,19 @@ class YandexRequests:
             return self._links(task.id).first()
         return None
 
+    def ticket_numbers_for_tasks(self, task_ids):
+        if not task_ids:
+            return {}
+        link = self.model
+        rows = link.query.with_entities(link.task_id, link.ticket_number).filter(
+            link.task_id.in_(task_ids)
+        ).distinct().order_by(link.task_id, link.ticket_number)
+        numbers = {}
+        for task_id, ticket_number in rows:
+            if ticket_number:
+                numbers.setdefault(task_id, []).append(ticket_number)
+        return numbers
+
     def _links(self, task_id):
         """Построить запрос почтовых привязок от новых к старым."""
         link = self.model

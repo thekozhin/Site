@@ -51,7 +51,11 @@
                         </thead>
                         <tbody>
                             {% for task in tasks %}
-                                {% set reason = (task.description or '').replace('\n', ', ') %}
+                                {% set reason = (task.description or '').replace('\n', ', ').strip() %}
+                                {% if task.archive_request_numbers %}
+                                    {% set reason = ([reason.rstrip('. ')] if reason else []) + task.archive_request_numbers %}
+                                    {% set reason = reason|reject('equalto', '')|join('. ') %}
+                                {% endif %}
                                 {% set work = (task.completed_work | completed_work_text).replace('\n', ', ') if task.completed_work else '' %}
                                 <tr>
                                     <td>
