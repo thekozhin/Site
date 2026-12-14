@@ -1468,13 +1468,16 @@ def index_repair_work_top():
         abort(409)
 
     shift_start, shift_end = repair_shift_bounds(datetime.now(tz))
-    descriptions = Task.query.filter_by(park=park).with_entities(Task.description)
-    current = descriptions.filter(Task.status == 'in_repair').all()
-    shift = descriptions.filter(Task.created_at >= shift_start, Task.created_at < shift_end).all()
+    descriptions = Task.query.filter_by(park=park).with_entities(Task.board_number, Task.description)
+    descriptions = descriptions.order_by(Task.board_number, Task.id)
+    current_top, current_unclassified = top_repair_work(descriptions.filter(Task.status == 'in_repair'))
+    shift_top, shift_unclassified = top_repair_work(descriptions.filter(
+        Task.created_at >= shift_start, Task.created_at < shift_end,
+    ))
     response = make_response(render_template(
         '_index_repair_work_top.html',
-        current_top=top_repair_work(current),
-        shift_top=top_repair_work(shift),
+        current_top=current_top, current_unclassified=current_unclassified,
+        shift_top=shift_top, shift_unclassified=shift_unclassified,
         shift_start=shift_start, shift_end=shift_end,
     ))
     response.headers['Cache-Control'] = 'no-store'

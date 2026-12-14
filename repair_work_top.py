@@ -232,21 +232,32 @@ def _classify(label):
     for index, group, rules in RULES:
         if group.search(text):
             return index, next((name for name, rule in rules if rule.search(text)), label)
-    return 22, 'Неклассифицированные заявки'
+    return None
 
 
 def top_repair_work(descriptions):
     groups = Counter()
     details = defaultdict(Counter)
-    for (description,) in descriptions:
-        works = {
-            _classify(' '.join(item.split()).rstrip('.'))
-            for item in split_repair_description(description or '') if re.search(r'\w', item)
-        }
+    unclassified = []
+    for board_number, description in descriptions:
+        works = set()
+        unmatched = []
+        for item in split_repair_description(description or ''):
+            if not re.search(r'\w', item):
+                continue
+            work = _classify(' '.join(item.split()).rstrip('.'))
+            if work is None:
+                unmatched.append(item)
+            else:
+                works.add(work)
+        if unmatched:
+            unclassified.append((board_number, list(dict.fromkeys(unmatched))))
+            works.add((22, 'Неклассифицированные заявки'))
         groups.update({index for index, _ in works})
         for index, label in works:
             details[index][label] += 1
-    return [
+    top = [
         (GROUPS[index][0], count, sorted(details[index].items(), key=lambda item: (-item[1], item[0].casefold())))
         for index, count in sorted(groups.items(), key=lambda item: (-item[1], item[0]))[:10]
     ]
+    return top, unclassified

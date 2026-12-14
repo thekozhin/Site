@@ -156,7 +156,7 @@ def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch
     cases = [
         ('in_repair', 'Проверка дверей; Замена лампы ближнего света / не горит ближний свет', shift_start, '14 парк'),
         ('completed', 'Фара ближнего света', shift_start, '14 парк'),
-        ('in_repair', 'Проверка дверей', shift_start - timedelta(seconds=1), '14 парк'),
+        ('in_repair', 'Проверка дверей; Сбой <узла X>', shift_start - timedelta(seconds=1), '14 парк'),
         ('completed', 'Следующая смена', shift_end, '14 парк'),
         ('in_repair', 'Кондиционер', shift_start, '1 парк'),
     ]
@@ -177,7 +177,9 @@ def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch
     assert 'Фара ближнего света</span><strong aria-label="Заявок: 1">' in current
     assert 'Освещение и световая сигнализация</span><strong aria-label="Заявок: 2">' in shift
     assert 'Фара ближнего света</span><strong aria-label="Заявок: 2">' in shift
-    assert 'Неклассифицированные заявки' not in response.text and 'Кондиционер' not in response.text
+    assert 'Описания без категории (1)' in current
+    assert '<strong>165002</strong> · Сбой &lt;узла X&gt;' in current
+    assert 'Описания без категории' not in shift and 'Кондиционер' not in response.text
     assert client.get(url, query_string={'park': '1 парк'}).status_code == 409
     with client.session_transaction() as session:
         session['selected_park'] = '1 парк'
@@ -188,11 +190,11 @@ def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch
 def test_work_top_groups_related_positions_once_per_request():
     from repair_work_top import GROUPS, top_repair_work
 
-    top = top_repair_work([
-        ('Долить ОЖ; течь антифриза; Долив ОЖ. / Электросистема. Блокировка хода при открытых дверях',),
-        ('Утечка охлаждающей жидкости / Тяга КУП',),
-        ('Замена ремня кондиционера / замок двери водителя / утечка воздуха при торможении',),
-        ('Неизвестное описание',),
+    top, unclassified = top_repair_work([
+        ('1', 'Долить ОЖ; течь антифриза; Долив ОЖ. / Электросистема. Блокировка хода при открытых дверях'),
+        ('2', 'Утечка охлаждающей жидкости / Тяга КУП'),
+        ('3', 'Замена ремня кондиционера / замок двери водителя / утечка воздуха при торможении'),
+        ('4', 'Неизвестное описание; Второе описание; Неизвестное описание'),
     ])
     assert top[0] == ('Система охлаждения', 2, [
         ('Утечка охлаждающей жидкости', 2), ('Долив охлаждающей жидкости', 1),
@@ -205,7 +207,12 @@ def test_work_top_groups_related_positions_once_per_request():
         'Пневматическая система': 'Утечка воздуха при торможении',
         'Прочие работы и события': 'Неклассифицированные заявки',
     }
-    assert len(top_repair_work([(works[0][0],) for _, works, _ in GROUPS])) == 10
+    assert unclassified == [('4', ['Неизвестное описание', 'Второе описание'])]
+    rows = [(str(i), works[0][0]) for i, (_, works, _) in enumerate(GROUPS[:-1])]
+    top, unclassified = top_repair_work(rows + [('100', 'Неизвестная операция')])
+    assert len(top) == 10
+    assert 'Прочие работы и события' not in {group for group, _, _ in top}
+    assert unclassified == [('100', ['Неизвестная операция'])]
 
 
 def test_repair_plan_sync_retries_and_caches_only_success(app_ctx, monkeypatch, tmp_path):
