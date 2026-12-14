@@ -400,8 +400,11 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 }
 .shift-top-trigger:hover { text-decoration-style: solid; }
 .repair-work-top-list { padding-inline-start: 1.5rem; overflow-wrap: anywhere; }
-.repair-work-top-list li { padding-block: .4rem; border-bottom: 1px solid var(--journal-line); }
-.repair-work-top-list li > div { display: flex; justify-content: space-between; gap: .75rem; }
+.repair-work-top-list > li { padding-block: .35rem; border-bottom: 1px solid var(--journal-line); }
+.repair-work-top-list summary { cursor: pointer; padding-inline-end: 2.2rem; position: relative; }
+.repair-work-top-list summary strong { position: absolute; inset-inline-end: 0; top: 0; }
+.repair-work-top-details { list-style: none; padding: .3rem 0 .15rem 1rem; }
+.repair-work-top-details li { display: flex; justify-content: space-between; gap: .75rem; padding-block: .2rem; }
 .repair-work-top-list strong { font-variant-numeric: tabular-nums; }
 .shift-metric .shift-excluded { font-size: .85rem; color: #a32f3c; }
 .shift-metric-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }

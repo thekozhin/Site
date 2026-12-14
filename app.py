@@ -3,7 +3,6 @@ from logging.handlers import RotatingFileHandler
 import threading
 import time as _time
 import math
-from collections import Counter
 from pathlib import Path
 
 import io
@@ -57,7 +56,8 @@ from dotenv import load_dotenv
 from openpyxl.styles import Font, Alignment, Border, Side
 from zoneinfo import ZoneInfo
 from yandex_mail import MAIL_TASK_AUTHOR, MailError, YandexRequests
-from task_import_matching import active_repairs_for_board, split_repair_description
+from task_import_matching import active_repairs_for_board
+from repair_work_top import top_repair_work
 from repair_plan import fetch_repair_plans, read_repair_plans, save_repair_plans
 
 
@@ -1453,21 +1453,6 @@ def repair_shift_bounds(now):
     if now < start:
         start -= timedelta(days=1)
     return start, start + timedelta(days=1)
-
-
-def top_repair_work(descriptions):
-    counts = Counter()
-    labels = {}
-    for (description,) in descriptions:
-        works = set()
-        for item in split_repair_description(description or ''):
-            label = ' '.join(item.split())
-            key = label.casefold().replace('ё', 'е').rstrip('.')
-            if key:
-                works.add(key)
-                labels.setdefault(key, label)
-        counts.update(works)
-    return [(labels[key], counts[key]) for key in sorted(counts, key=lambda key: (-counts[key], key))[:10]]
 
 
 @application.get('/index/repair-work-top')

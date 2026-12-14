@@ -154,11 +154,11 @@ def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch
     assert mod.repair_shift_bounds(shift_end)[0] == shift_end
     mod.Task.query.delete()
     cases = [
-        ('in_repair', 'Проверка дверей; Замена лампы / замена лампы', shift_start, '14 парк'),
-        ('completed', 'Замена лампы', shift_start, '14 парк'),
+        ('in_repair', 'Проверка дверей; Замена лампы ближнего света / не горит ближний свет', shift_start, '14 парк'),
+        ('completed', 'Фара ближнего света', shift_start, '14 парк'),
         ('in_repair', 'Проверка дверей', shift_start - timedelta(seconds=1), '14 парк'),
         ('completed', 'Следующая смена', shift_end, '14 парк'),
-        ('in_repair', 'Другой парк', shift_start, '1 парк'),
+        ('in_repair', 'Кондиционер', shift_start, '1 парк'),
     ]
     for number, (status, description, created_at, park) in enumerate(cases, start=165000):
         mod.db.session.add(mod.Task(
@@ -172,17 +172,40 @@ def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch
     assert response.headers['Cache-Control'] == 'no-store'
     current, shift = response.text.split('За текущую смену')
     assert '13.12 08:00 — 14.12 08:00 МСК' in shift
-    assert 'Проверка дверей</span><strong aria-label="2 заявок">' in current
-    assert 'Проверка дверей</span><strong aria-label="1 заявок">' in shift
-    assert 'Замена лампы</span><strong aria-label="1 заявок">' in current
-    assert 'Замена лампы</span><strong aria-label="2 заявок">' in shift
-    assert 'Следующая смена' not in response.text and 'Другой парк' not in response.text
+    assert 'Двери и системы безопасности дверей</span><strong aria-label="Заявок: 2">' in current
+    assert 'Проверка дверей</span><strong aria-label="Заявок: 1">' in shift
+    assert 'Фара ближнего света</span><strong aria-label="Заявок: 1">' in current
+    assert 'Освещение и световая сигнализация</span><strong aria-label="Заявок: 2">' in shift
+    assert 'Фара ближнего света</span><strong aria-label="Заявок: 2">' in shift
+    assert 'Неклассифицированные заявки' not in response.text and 'Кондиционер' not in response.text
     assert client.get(url, query_string={'park': '1 парк'}).status_code == 409
     with client.session_transaction() as session:
         session['selected_park'] = '1 парк'
     other_park = client.get(url, query_string={'park': '1 парк'})
-    assert 'Другой парк' in other_park.text and 'Замена лампы' not in other_park.text
-    assert len(mod.top_repair_work([(f'Работа {i}',) for i in range(15)])) == 10
+    assert 'Кондиционер' in other_park.text and 'Фара ближнего света' not in other_park.text
+
+
+def test_work_top_groups_related_positions_once_per_request():
+    from repair_work_top import GROUPS, top_repair_work
+
+    top = top_repair_work([
+        ('Долить ОЖ; течь антифриза; Долив ОЖ. / Электросистема. Блокировка хода при открытых дверях',),
+        ('Утечка охлаждающей жидкости / Тяга КУП',),
+        ('Замена ремня кондиционера / замок двери водителя / утечка воздуха при торможении',),
+        ('Неизвестное описание',),
+    ])
+    assert top[0] == ('Система охлаждения', 2, [
+        ('Утечка охлаждающей жидкости', 2), ('Долив охлаждающей жидкости', 1),
+    ])
+    assert {group: details[0][0] for group, _, details in top[1:]} == {
+        'Двери и системы безопасности дверей': 'Блокировка хода при открытых дверях',
+        'Подвеска и регулировка уровня пола': 'Тяга КУП',
+        'Ременные передачи': 'Ремень кондиционера',
+        'Кузов и салон': 'Замок двери водителя',
+        'Пневматическая система': 'Утечка воздуха при торможении',
+        'Прочие работы и события': 'Неклассифицированные заявки',
+    }
+    assert len(top_repair_work([(works[0][0],) for _, works, _ in GROUPS])) == 10
 
 
 def test_repair_plan_sync_retries_and_caches_only_success(app_ctx, monkeypatch, tmp_path):

@@ -7,8 +7,17 @@
             {% endif %}
             {% if works %}
                 <ol class="repair-work-top-list mb-0">
-                    {% for label, count in works %}
-                        <li><div><span>{{ label }}</span><strong aria-label="{{ count }} заявок">{{ count }}</strong></div></li>
+                    {% for group, count, details in works %}
+                        <li>
+                            <details>
+                                <summary><span>{{ group }}</span><strong aria-label="Заявок: {{ count }}">{{ count }}</strong></summary>
+                                <ul class="repair-work-top-details">
+                                    {% for label, work_count in details %}
+                                        <li><span>{{ label }}</span><strong aria-label="Заявок: {{ work_count }}">{{ work_count }}</strong></li>
+                                    {% endfor %}
+                                </ul>
+                            </details>
+                        </li>
                     {% endfor %}
                 </ol>
             {% else %}
