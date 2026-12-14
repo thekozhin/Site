@@ -1893,7 +1893,7 @@ def about():
         task.vehicle_gos_number = vehicle.gos_number if vehicle else None
         task.archive_request_numbers = [*mail_numbers.get(task.id, ())]
         if task.incontrol_task_id:
-            task.archive_request_numbers.append(str(task.incontrol_task_id))
+            task.archive_request_numbers.append(f"ID {task.incontrol_task_id}")
 
     # 6. Формирование ответа без лишних переменных
     return render_template(
