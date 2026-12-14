@@ -5,7 +5,7 @@ from tempfile import NamedTemporaryFile
 import requests
 
 
-KTG_BASE_URL = 'https://direct.ktg.proverka-zn.ru'
+KTG_BASE_URL = 'https://ktg.proverka-zn.ru'
 
 
 def fetch_repair_plans(day, email, password, stations):
