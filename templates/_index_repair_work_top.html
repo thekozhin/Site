@@ -9,7 +9,7 @@
                 <ol class="repair-work-top-list mb-0">
                     {% for group, count, details in works %}
                         <li>
-                            <details>
+                            <details open>
                                 <summary><span>{{ group }}</span><strong aria-label="Заявок: {{ count }}">{{ count }}</strong></summary>
                                 <ul class="repair-work-top-details">
                                     {% for label, work_count in details %}
