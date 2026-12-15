@@ -59,8 +59,8 @@ GROUPS = (
         ('Тормозные колодки', r'колодк'),
         ('Тормозной суппорт', r'суппорт'),
         ('Датчик частоты вращения', r'датчик.*(?:частот|вращен)'),
-        ('Неисправность ABS', r'\b(?:abs|абс)\b'),
-        ('Неисправность EBS', r'\b(?:ebs|ебс)\b'),
+        ('Неисправность АБС', r'\b(?:abs|абс)\b'),
+        ('Неисправность ЕБС', r'\b(?:ebs|ебс)\b'),
         ('Отсутствуют тормоза', r'нет тормоз|отсутств.*тормоз'),
         ('Неэффективное торможение', r'неэффект|слаб.*тормоз|плохо тормоз'),
     ), r'тормоз|растормаж|колодк|суппорт|ручник|\b(?:abs|абс|ebs|ебс)\b|датчик.*частот.*вращен'),
@@ -264,7 +264,7 @@ def _classify(label):
 
 def top_repair_work(descriptions):
     groups = Counter()
-    details = defaultdict(Counter)
+    details = defaultdict(lambda: defaultdict(list))
     unclassified = []
     for board_number, description in descriptions:
         works = set()
@@ -284,9 +284,16 @@ def top_repair_work(descriptions):
             works.add((22, 'Неклассифицированные заявки'))
         groups.update({index for index, _ in works})
         for index, label in works:
-            details[index][label] += 1
+            details[index][label].append(board_number)
     top = [
-        (GROUPS[index][0], count, sorted(details[index].items(), key=lambda item: (-item[1], item[0].casefold())))
+        (
+            GROUPS[index][0],
+            count,
+            [
+                (label, len(boards), list(dict.fromkeys(board for board in boards if board)))
+                for label, boards in sorted(details[index].items(), key=lambda item: (-len(item[1]), item[0].casefold()))
+            ],
+        )
         for index, count in sorted(groups.items(), key=lambda item: (-item[1], item[0]))[:10]
     ]
     return top, unclassified

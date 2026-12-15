@@ -207,6 +207,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const modal = document.getElementById('repairWorkTopModal');
     if (!modal) return;
     const body = modal.querySelector('.modal-body');
+    body.addEventListener('click', event => {
+        const board = event.target.closest('.repair-work-top-board');
+        if (!board) return;
+        const card = body.querySelector('.repair-work-top-card');
+        card.querySelector('#repairWorkTopBoardTitle').textContent = `Борт ${board.dataset.board}`;
+        card.querySelector('.repair-work-top-card-context').textContent =
+            `${board.dataset.group} · ${board.dataset.fault}`;
+        card.querySelector('.repair-work-top-history').href = board.dataset.historyUrl;
+        card.showModal();
+    });
+    body.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && event.target.closest('.repair-work-top-card[open]')) {
+            event.stopPropagation();
+        }
+    });
     let request;
     modal.addEventListener('show.bs.modal', async () => {
         request?.abort();
@@ -231,6 +246,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
     modal.addEventListener('hide.bs.modal', () => {
+        body.querySelector('.repair-work-top-card[open]')?.close();
         request?.abort();
         request = null;
     });

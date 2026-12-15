@@ -159,6 +159,9 @@ def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch
         ('in_repair', 'Проверка дверей; Сбой <узла X>', shift_start - timedelta(seconds=1), '14 парк'),
         ('completed', 'Следующая смена', shift_end, '14 парк'),
         ('in_repair', 'Кондиционер', shift_start, '1 парк'),
+        ('in_repair', 'Неисправность ЕБС; Неисправность АБС', shift_start, '14 парк'),
+        ('in_repair', 'Ошибка EBS', shift_start, '14 парк'),
+        ('in_repair', 'Гофра глушителя', shift_start, '14 парк'),
     ]
     for number, (status, description, created_at, park) in enumerate(cases, start=165000):
         mod.db.session.add(mod.Task(
@@ -177,9 +180,16 @@ def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch
     assert 'Фара ближнего света</span><strong aria-label="Заявок: 1">' in current
     assert 'Освещение и световая сигнализация</span><strong aria-label="Заявок: 2">' in shift
     assert 'Фара ближнего света</span><strong aria-label="Заявок: 2">' in shift
-    assert 'Описания без категории (1)' in current
-    assert '<strong>165002</strong> · Сбой &lt;узла X&gt;' in current
-    assert 'Описания без категории' not in shift and 'Кондиционер' not in response.text
+    assert '<details open' not in response.text and '<details class="repair-work-top-group" open' not in response.text
+    assert 'Неисправность ЕБС</span><strong aria-label="Заявок: 2">' in current
+    assert 'Неисправность АБС</span><strong aria-label="Заявок: 1">' in shift
+    assert 'data-board="165005" data-group="Тормозная система" data-fault="Неисправность ЕБС"' in current
+    assert 'data-board="165006" data-group="Тормозная система" data-fault="Неисправность ЕБС"' in current
+    assert 'data-history-url="/about?search=165005"' in current
+    assert 'M2 10h4l2-3' in current
+    assert 'Неклассифицированные заявки (1)' in current
+    assert 'Сбой &lt;узла X&gt;' in current
+    assert 'Неклассифицированные заявки' not in shift and 'Кондиционер' not in response.text
     assert client.get(url, query_string={'park': '1 парк'}).status_code == 409
     with client.session_transaction() as session:
         session['selected_park'] = '1 парк'
@@ -197,7 +207,7 @@ def test_work_top_groups_related_positions_once_per_request():
         ('4', 'Неизвестное описание; Второе описание; Неизвестное описание'),
     ])
     assert top[0] == ('Система охлаждения', 2, [
-        ('Утечка охлаждающей жидкости', 2), ('Долив охлаждающей жидкости', 1),
+        ('Утечка охлаждающей жидкости', 2, ['1', '2']), ('Долив охлаждающей жидкости', 1, ['1']),
     ])
     assert {group: details[0][0] for group, _, details in top[1:]} == {
         'Двери и системы безопасности дверей': 'Блокировка хода при открытых дверях',
@@ -208,8 +218,12 @@ def test_work_top_groups_related_positions_once_per_request():
         'Прочие работы и события': 'Неклассифицированные заявки',
     }
     assert unclassified == [('4', ['Неизвестное описание', 'Второе описание'])]
-    rows = [(str(i), works[0][0]) for i, (_, works, _) in enumerate(GROUPS[:-1])]
-    top, unclassified = top_repair_work(rows + [('100', 'Неизвестная операция')])
+    rows = [
+        (str(i), works[0][0])
+        for i, (group, works, _) in enumerate(GROUPS)
+        if group != 'Прочие работы и события'
+    ]
+    top, unclassified = top_repair_work(rows * 2 + [('100', 'Неизвестная операция')])
     assert len(top) == 10
     assert 'Прочие работы и события' not in {group for group, _, _ in top}
     assert unclassified == [('100', ['Неизвестная операция'])]
