@@ -305,7 +305,8 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .journal-sort span { color: var(--journal-blue); font-size: .63rem; }
 
 .vehicle-toolbar {
-    top: var(--vehicle-toolbar-top, 66px);
+    --vehicle-toolbar-top: 66px;
+    top: var(--vehicle-toolbar-top);
     z-index: 10;
     box-shadow: none;
 }
