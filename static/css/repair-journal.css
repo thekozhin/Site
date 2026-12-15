@@ -421,7 +421,6 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
     color: var(--journal-blue);
     text-decoration: none;
 }
-.repair-work-top-group > summary .repair-work-top-node { font-weight: 700; }
 .repair-work-top-list summary:hover .repair-work-top-node,
 .repair-work-top-board:hover {
     background: var(--journal-tint);
@@ -493,6 +492,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
     color: var(--journal-ink);
 }
 .repair-work-top-card::backdrop { background: rgb(21 38 62 / 40%); }
+.repair-work-top-card-descriptions { white-space: pre-wrap; overflow-wrap: anywhere; }
 .shift-metric .shift-excluded { font-size: .85rem; color: #a32f3c; }
 .shift-metric-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
 .shift-metric-pair > div:nth-child(2) { border-left: 1px solid var(--journal-line); padding-left: .65rem; }

@@ -262,6 +262,14 @@ def _classify(label):
     return None
 
 
+def _board_descriptions(requests):
+    boards = defaultdict(dict)
+    for board, description in requests:
+        if board:
+            boards[board][description] = None
+    return {board: list(descriptions) for board, descriptions in boards.items()}
+
+
 def top_repair_work(descriptions):
     groups = Counter()
     details = defaultdict(lambda: defaultdict(list))
@@ -284,14 +292,14 @@ def top_repair_work(descriptions):
             works.add((22, 'Неклассифицированные заявки'))
         groups.update({index for index, _ in works})
         for index, label in works:
-            details[index][label].append(board_number)
+            details[index][label].append((board_number, description))
     top = [
         (
             GROUPS[index][0],
             count,
             [
-                (label, len(boards), list(dict.fromkeys(board for board in boards if board)))
-                for label, boards in sorted(details[index].items(), key=lambda item: (-len(item[1]), item[0].casefold()))
+                (label, len(requests), _board_descriptions(requests))
+                for label, requests in sorted(details[index].items(), key=lambda item: (-len(item[1]), item[0].casefold()))
             ],
         )
         for index, count in sorted(groups.items(), key=lambda item: (-item[1], item[0]))[:10]

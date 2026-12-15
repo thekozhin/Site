@@ -214,6 +214,12 @@ document.addEventListener('DOMContentLoaded', () => {
         card.querySelector('#repairWorkTopBoardTitle').textContent = `Борт ${board.dataset.board}`;
         card.querySelector('.repair-work-top-card-context').textContent =
             `${board.dataset.group} · ${board.dataset.fault}`;
+        const descriptions = JSON.parse(board.dataset.descriptions).map(description => {
+            const paragraph = document.createElement('p');
+            paragraph.textContent = description;
+            return paragraph;
+        });
+        card.querySelector('.repair-work-top-card-descriptions').replaceChildren(...descriptions);
         card.querySelector('.repair-work-top-history').href = board.dataset.historyUrl;
         card.showModal();
     });

@@ -1,4 +1,5 @@
 """Частичное обновление не меняет сессию и не забирает flash/формы."""
+import json
 import re
 from datetime import datetime, timedelta
 
@@ -162,10 +163,12 @@ def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch
         ('in_repair', 'Неисправность ЕБС; Неисправность АБС', shift_start, '14 парк'),
         ('in_repair', 'Ошибка EBS', shift_start, '14 парк'),
         ('in_repair', 'Гофра глушителя', shift_start, '14 парк'),
+        ('completed', 'Неисправность ЕБС\nСбой <узла X>', shift_start, '14 парк'),
     ]
     for number, (status, description, created_at, park) in enumerate(cases, start=165000):
         mod.db.session.add(mod.Task(
-            board_number=str(number), status=status, description=description, created_at=created_at, park=park,
+            board_number=str(165005 if number == 165008 else number),
+            status=status, description=description, created_at=created_at, park=park,
         ))
     mod.db.session.commit()
 
@@ -186,10 +189,16 @@ def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch
     assert 'data-board="165005" data-group="Тормозная система" data-fault="Неисправность ЕБС"' in current
     assert 'data-board="165006" data-group="Тормозная система" data-fault="Неисправность ЕБС"' in current
     assert 'data-history-url="/about?search=165005"' in current
+    ebs_button = r"""data-board="165005" data-group="Тормозная система" data-fault="Неисправность ЕБС"\s+data-history-url="[^"]+"\s+data-descriptions='([^']+)'"""
+    assert json.loads(re.search(ebs_button, current)[1]) == ['Неисправность ЕБС; Неисправность АБС']
+    assert json.loads(re.search(ebs_button, shift)[1]) == [
+        'Неисправность ЕБС; Неисправность АБС', 'Неисправность ЕБС\nСбой <узла X>',
+    ]
+    assert r'\u003c' in shift
     assert 'M2 10h4l2-3' in current
     assert 'Неклассифицированные заявки (1)' in current
     assert 'Сбой &lt;узла X&gt;' in current
-    assert 'Неклассифицированные заявки' not in shift and 'Кондиционер' not in response.text
+    assert 'Кондиционер' not in response.text
     assert client.get(url, query_string={'park': '1 парк'}).status_code == 409
     with client.session_transaction() as session:
         session['selected_park'] = '1 парк'
@@ -200,14 +209,17 @@ def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch
 def test_work_top_groups_related_positions_once_per_request():
     from repair_work_top import GROUPS, top_repair_work
 
+    first = 'Долить ОЖ; течь антифриза; Долив ОЖ. / Электросистема. Блокировка хода при открытых дверях'
+    second = 'Утечка охлаждающей жидкости / Тяга КУП'
     top, unclassified = top_repair_work([
-        ('1', 'Долить ОЖ; течь антифриза; Долив ОЖ. / Электросистема. Блокировка хода при открытых дверях'),
-        ('2', 'Утечка охлаждающей жидкости / Тяга КУП'),
+        ('1', first),
+        ('2', second),
         ('3', 'Замена ремня кондиционера / замок двери водителя / утечка воздуха при торможении'),
         ('4', 'Неизвестное описание; Второе описание; Неизвестное описание'),
     ])
     assert top[0] == ('Система охлаждения', 2, [
-        ('Утечка охлаждающей жидкости', 2, ['1', '2']), ('Долив охлаждающей жидкости', 1, ['1']),
+        ('Утечка охлаждающей жидкости', 2, {'1': [first], '2': [second]}),
+        ('Долив охлаждающей жидкости', 1, {'1': [first]}),
     ])
     assert {group: details[0][0] for group, _, details in top[1:]} == {
         'Двери и системы безопасности дверей': 'Блокировка хода при открытых дверях',

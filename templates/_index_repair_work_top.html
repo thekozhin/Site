@@ -49,8 +49,13 @@
                                                 <span class="repair-work-top-node">{{ label }}</span><strong aria-label="Заявок: {{ work_count }}">{{ work_count }}</strong>
                                             </summary>
                                             <ul class="repair-work-top-branch">
-                                                {% for board in boards %}
-                                                    <li><button type="button" class="repair-work-top-board" data-board="{{ board }}" data-group="{{ group }}" data-fault="{{ label }}" data-history-url="{{ url_for('about', search=board) }}">{{ board }}</button></li>
+                                                {% for board, descriptions in boards.items() %}
+                                                    <li>
+                                                        <button type="button" class="repair-work-top-board"
+                                                                data-board="{{ board }}" data-group="{{ group }}" data-fault="{{ label }}"
+                                                                data-history-url="{{ url_for('about', search=board) }}"
+                                                                data-descriptions='{{ descriptions|tojson }}'>{{ board }}</button>
+                                                    </li>
                                                 {% else %}
                                                     <li class="text-muted py-1">Бортовые номера не указаны</li>
                                                 {% endfor %}
@@ -89,6 +94,7 @@
 <dialog class="repair-work-top-card" aria-labelledby="repairWorkTopBoardTitle">
     <h3 class="h5" id="repairWorkTopBoardTitle"></h3>
     <p class="repair-work-top-card-context text-muted"></p>
+    <div class="repair-work-top-card-descriptions"></div>
     <div class="d-flex flex-wrap align-items-center gap-3">
         <a class="repair-work-top-history text-decoration-none">История ремонтов</a>
         <form method="dialog">
