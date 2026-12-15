@@ -231,9 +231,27 @@
 </script>
 {% endif %}
 <script>
-    const bodyRepairScrollY = {{ scroll_y|tojson }};
-    if (bodyRepairScrollY > 0) {
-        requestAnimationFrame(() => window.scrollTo(0, bodyRepairScrollY));
-    }
+    const bodyRepairTable = document.querySelector('.body-repair-table-scroll');
+    const bodyRepairScrollKey = 'body-repair-table-scroll';
+    const savedBodyRepairScroll = sessionStorage.getItem(bodyRepairScrollKey);
+    sessionStorage.removeItem(bodyRepairScrollKey);
+    document.addEventListener('submit', event => {
+        const form = event.target;
+        if (bodyRepairTable.contains(form) || form.id === 'editBodyRepairForm') {
+            sessionStorage.setItem(bodyRepairScrollKey, JSON.stringify({
+                page: window.scrollY,
+                table: bodyRepairTable.scrollTop,
+            }));
+        }
+    });
+    window.addEventListener('pageshow', () => {
+        if (savedBodyRepairScroll !== null) {
+            const position = JSON.parse(savedBodyRepairScroll);
+            bodyRepairTable.scrollTop = position.table;
+            window.scrollTo({top: position.page, behavior: 'instant'});
+        } else if ({{ scroll_y|tojson }} > 0) {
+            window.scrollTo({top: {{ scroll_y|tojson }}, behavior: 'instant'});
+        }
+    }, {once: true});
 </script>
 {% endblock %}

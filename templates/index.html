@@ -144,6 +144,18 @@
 
             <script src="{{ url_for('static', filename='js/index-live.js', v='journal-local-5') }}"></script>
             <script>
+                const repairScrollKey = 'repair-list-scroll:' + {{ selected_park|tojson }};
+                function saveRepairScroll() {
+                    sessionStorage.setItem(repairScrollKey, String(window.scrollY));
+                }
+                const repairScroll = sessionStorage.getItem(repairScrollKey);
+                sessionStorage.removeItem(repairScrollKey);
+                if (repairScroll !== null) {
+                    window.addEventListener('pageshow', () => {
+                        window.scrollTo({top: Number(repairScroll), behavior: 'instant'});
+                    }, {once: true});
+                }
+
                 function onTaskClick(selector, handler) {
                     document.getElementById('taskList').addEventListener('click', function (event) {
                         const target = event.target.closest(selector);
@@ -178,6 +190,11 @@
                 }
 
                 document.addEventListener('DOMContentLoaded', function () {
+                    onTaskClick('[data-preserve-repair-scroll]', function (event) {
+                        if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                            saveRepairScroll();
+                        }
+                    });
                     // Проверяем, есть ли борт в списке Сетранс.
                     document.getElementById('addTaskForm')?.addEventListener('submit', function (event) {
                         event.preventDefault();
@@ -239,6 +256,7 @@
                                 tempForm.appendChild(orderInput);
 
                                 document.body.appendChild(tempForm);
+                                saveRepairScroll();
                                 tempForm.submit();
                             }
                         });
@@ -273,6 +291,7 @@
                                     const url = new URL(window.location.href);
                                     url.searchParams.set('sort_by', '{{ session.get('sort_by', 'board_number') }}');
                                     url.searchParams.set('order', '{{ session.get('order', 'asc') }}');
+                                    saveRepairScroll();
                                     window.location.href = url.toString();
                                 } else {
                                     alert('Ошибка при сохранении.');

@@ -50,7 +50,7 @@
 
                                     <p class="repair-description">
                                         {{ task.description.replace('\n', ', ') }}
-                                        <a href="{{ url_for('edit_description', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
+                                        <a data-preserve-repair-scroll href="{{ url_for('edit_description', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
                                            class="ms-2 text-decoration-none"
                                            title="{% if task.id_to or task.repair_classification_tag == 'to' %}Добавить работы к ТО{% else %}Редактировать{% endif %}">
                                             <i class="bi bi-pencil-square"></i>
@@ -173,7 +173,7 @@
                                         <span class="repair-date">—</span>
                                     {% endif %}
 
-                                    <a href="{{ url_for('complete_task', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
+                                    <a data-preserve-repair-scroll href="{{ url_for('complete_task', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
                                        class="btn btn-sm repair-finish">
                                         Завершить
                                     </a>
