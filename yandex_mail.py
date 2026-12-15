@@ -1395,6 +1395,13 @@ class YandexRequests:
             return self._links(task.id).first()
         return None
 
+    def task_ids_for_ticket_number(self, ticket_number):
+        link = self.model
+        return self.db.select(link.task_id).where(
+            link.ticket_number == ticket_number.upper(),
+            link.task_id.is_not(None),
+        )
+
     def ticket_numbers_for_tasks(self, task_ids):
         if not task_ids:
             return {}

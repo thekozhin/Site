@@ -1829,6 +1829,12 @@ def about():
             Task.description.ilike(vehicle_search),
             Task.completed_work.ilike(vehicle_search)
         ]
+        if len(search_term) <= 40:
+            search_filters.append(Task.id.in_(yandex_requests.task_ids_for_ticket_number(search_term)))
+
+        incontrol_id = re.fullmatch(r'(?:ID\s*)?([0-9]{1,19})', search_term, re.IGNORECASE)
+        if incontrol_id and (number := int(incontrol_id[1])) <= 2**63 - 1:
+            search_filters.append(Task.incontrol_task_id == number)
 
         # По текущему бортовому номеру находим VIN для поиска по архиву.
         vehicle_vins = set()
