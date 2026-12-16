@@ -6330,7 +6330,8 @@ def start_scheduler():
 
     if os.getenv('INCONTROL_SYNC_EXTERNAL', '0') != '1':
         incontrol_integration.register_scheduler_jobs(add_scheduler_job, record_integration_sync)
-    yandex_requests.register_scheduler_jobs(add_scheduler_job, run_locked_sync_job, record_integration_sync)
+    if os.getenv('YANDEX_MAIL_SYNC_EXTERNAL', '0') != '1':
+        yandex_requests.register_scheduler_jobs(add_scheduler_job, run_locked_sync_job, record_integration_sync)
 
     scheduler.start()
     application.logger.info(f"Scheduler started in pid={os.getpid()} with jobs={len(scheduler.get_jobs())}")
@@ -6394,6 +6395,22 @@ def sync_incontrol_command():
     if status != 'ok' or errors != 0:
         reason = result.get('reason', status)
         raise click.ClickException(f'InControl: обход не завершён успешно ({reason}, ошибок: {errors}).')
+
+
+@application.cli.command('sync-yandex-mail')
+def sync_yandex_mail_command():
+    """Выполнить штатный почтовый цикл из системного cron."""
+    if not yandex_requests.enabled():
+        return
+    result = run_locked_sync_job(
+        'yandex_mail_sync', lambda: yandex_requests.run_cycle(record_integration_sync), 'yandex_mail',
+    )
+    status = result.get('status', 'ok') if isinstance(result, dict) else 'error'
+    if status == 'skipped':
+        return
+    if status != 'ok' or not isinstance(result, dict) or 'created' not in result:
+        raise click.ClickException('Яндекс Почта: импорт не завершён успешно. Подробности в журнале.')
+    click.echo(f"Яндекс Почта: импорт завершён, новых заявок: {result['created']}.")
 
 
 # Планировщик запускаем только если явно разрешено.
