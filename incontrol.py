@@ -2791,6 +2791,11 @@ class IncontrolOutbox:
 
     def count(self):
         """Посчитать открытые записи для индикатора списка отписок."""
+        if 'user' in request.args and (
+            request.args['user'] != current_user.get_id()
+            or request.args.get('park', '') != (self.selected_park() or '')
+        ):
+            return jsonify(message='Пользователь или парк изменился. Обновите страницу.'), 409
         try:
             count = self.pending().count()
         except SQLAlchemyError:
