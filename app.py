@@ -1223,16 +1223,18 @@ def sync_vehicles_excel():
                 raise ValueError(f'Нет доступа к текущему парку ТС с VIN {vin}')
             if not isinstance(vehicle, model):
                 raise ValueError(f'Тип ТС с VIN {vin} в реестре отличается от типа договора')
-            new_year = fields['year'] if fields['year'] is not None else vehicle.year
-            if (vehicle.bort, vehicle.models, vehicle.year) != (fields['bort'], fields['models'], new_year):
+            changes = {
+                field: (getattr(vehicle, field), value)
+                for field, value in fields.items()
+                if getattr(vehicle, field) != value
+            }
+            if changes:
                 updated.append({
-                    **fields, 'location': vehicle.location, 'old_bort': vehicle.bort,
-                    'old_model': vehicle.models, 'old_year': vehicle.year, 'year': new_year,
+                    **fields, 'changes': changes,
                 })
-                _preserve_completed_vehicle_history(vehicle, fields['bort'], vehicle.location)
-                vehicle.bort = fields['bort']
-                vehicle.models = fields['models']
-                vehicle.year = new_year
+                _preserve_completed_vehicle_history(vehicle, fields['bort'], fields['location'])
+                for field, (_, value) in changes.items():
+                    setattr(vehicle, field, value)
         db.session.commit()
         return render_template('vehicle_sync_report.html', added=added, updated=updated,
                                duplicate_vins=sorted(duplicate_vins),

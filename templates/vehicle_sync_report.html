@@ -2,6 +2,9 @@
 {% block title %}Результат синхронизации парка{% endblock %}
 {% block body %}
 <h1 class="section-title">Результат синхронизации парка</h1>
+{% set field_labels = {'vin': 'VIN', 'bort': 'Борт', 'gos_number': 'Госномер',
+    'year': 'Год выпуска', 'location': 'Парк', 'contract': 'Договор',
+    'mileage': 'Пробег', 'models': 'Модель'} %}
 <p>{{ park }}</p>
 <p class="text-success">Синхронизация завершена. Результат сохранён в реестре ТС.</p>
 <p>Добавлено: <strong>{{ added|length }}</strong> · Обновлено: <strong>{{ updated|length }}</strong>
@@ -21,15 +24,23 @@
             <summary>{{ title }} ({{ vehicles|length }})</summary>
             <div class="table-responsive">
                 <table class="table table-sm">
-                    <thead><tr><th>Парк</th><th>VIN</th><th>Борт</th><th>Модель</th><th>Год выпуска</th></tr></thead>
+                    <thead><tr><th>Парк</th><th>VIN</th><th>Борт</th><th>Модель</th><th>Год выпуска</th>
+                        {% if title == 'Обновлённые ТС' %}<th>Изменения</th>{% endif %}</tr></thead>
                     <tbody>
                     {% for vehicle in vehicles %}
                         <tr>
                             <td>{{ vehicle.location }}</td>
                             <td>{{ vehicle.vin }}</td>
-                            <td>{% if vehicle.old_bort is defined and vehicle.old_bort != vehicle.bort %}{{ vehicle.old_bort or '—' }} → {% endif %}{{ vehicle.bort }}</td>
-                            <td>{% if vehicle.old_model is defined and vehicle.old_model != vehicle.models %}{{ vehicle.old_model or '—' }} → {% endif %}{{ vehicle.models }}</td>
-                            <td>{% if vehicle.old_year is defined and vehicle.old_year != vehicle.year %}{{ vehicle.old_year or '—' }} → {% endif %}{{ vehicle.year if vehicle.year is not none else '—' }}</td>
+                            <td>{{ vehicle.bort }}</td>
+                            <td>{{ vehicle.models }}</td>
+                            <td>{{ vehicle.year if vehicle.year is not none else '—' }}</td>
+                            {% if vehicle.changes is defined %}
+                                <td>
+                                    {% for field, (previous, current) in vehicle.changes.items() %}
+                                        <div>{{ field_labels[field] }} · {{ previous if previous not in (none, '') else '—' }} → {{ current if current not in (none, '') else '—' }}</div>
+                                    {% endfor %}
+                                </td>
+                            {% endif %}
                         </tr>
                     {% endfor %}
                     </tbody>
