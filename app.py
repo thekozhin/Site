@@ -1207,28 +1207,34 @@ def sync_vehicles_excel():
                 if vin in existing:
                     raise ValueError(f'VIN {vin} уже встречается в реестре несколько раз')
                 existing[vin] = vehicle
-        updated = created = 0
+        added = []
+        updated = []
         for vin, fields in incoming.items():
             model = Elcar if fields['contract'] in ELECTRIC_CONTRACTS else Car
             vehicle = existing.get(vin)
             if vehicle is None:
                 db.session.add(model(**fields))
-                created += 1
+                added.append(fields)
                 continue
             if vehicle.location not in parks:
                 raise ValueError(f'Нет доступа к текущему парку ТС с VIN {vin}')
             if not isinstance(vehicle, model):
                 raise ValueError(f'Тип ТС с VIN {vin} в реестре отличается от типа договора')
             if vehicle.bort != fields['bort'] or vehicle.models != fields['models']:
+                updated.append({
+                    **fields, 'location': vehicle.location, 'old_bort': vehicle.bort,
+                    'old_model': vehicle.models,
+                })
                 _preserve_completed_vehicle_history(vehicle, fields['bort'], vehicle.location)
                 vehicle.bort = fields['bort']
                 vehicle.models = fields['models']
-                updated += 1
         db.session.commit()
-        flash(f'Синхронизация завершена. Добавлено {created}, обновлено {updated}.', 'success')
+        return render_template('vehicle_sync_report.html', added=added, updated=updated,
+                               unchanged=len(incoming) - len(added) - len(updated),
+                               park='Все доступные парки' if selected == 'all' else selected)
     except ValueError as error:
         db.session.rollback()
-        flash(str(error), 'error')
+        flash(f'Синхронизация отменена. Данные не изменены. {error}', 'error')
     except (BadZipFile, ParseError, OSError, KeyError):
         db.session.rollback()
         flash('Не удалось прочитать книгу Excel.', 'error')
