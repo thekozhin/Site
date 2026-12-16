@@ -1200,16 +1200,19 @@ def sync_vehicles_excel():
     try:
         incoming = read_vehicle_rows(upload.stream, parks if selected == 'all' else {selected})
         existing = {}
+        duplicate_vins = set()
         for model in (Car, Elcar):
             query = model.query.filter(model.vin.in_(list(incoming))).with_for_update()
             for vehicle in query:
                 vin = vehicle.vin.strip().upper()
                 if vin in existing:
-                    raise ValueError(f'VIN {vin} уже встречается в реестре несколько раз')
+                    duplicate_vins.add(vin)
                 existing[vin] = vehicle
         added = []
         updated = []
         for vin, fields in incoming.items():
+            if vin in duplicate_vins:
+                continue
             model = Elcar if fields['contract'] in ELECTRIC_CONTRACTS else Car
             vehicle = existing.get(vin)
             if vehicle is None:
@@ -1230,7 +1233,8 @@ def sync_vehicles_excel():
                 vehicle.models = fields['models']
         db.session.commit()
         return render_template('vehicle_sync_report.html', added=added, updated=updated,
-                               unchanged=len(incoming) - len(added) - len(updated),
+                               duplicate_vins=sorted(duplicate_vins),
+                               unchanged=len(incoming) - len(added) - len(updated) - len(duplicate_vins),
                                park='Все доступные парки' if selected == 'all' else selected)
     except ValueError as error:
         db.session.rollback()

@@ -5,7 +5,16 @@
 <p>{{ park }}</p>
 <p class="text-success">Синхронизация завершена. Результат сохранён в реестре ТС.</p>
 <p>Добавлено: <strong>{{ added|length }}</strong> · Обновлено: <strong>{{ updated|length }}</strong>
-    · Без изменений: <strong>{{ unchanged }}</strong></p>
+    · Без изменений: <strong>{{ unchanged }}</strong>
+    · Пропущено: <strong>{{ duplicate_vins|length }}</strong></p>
+{% if duplicate_vins %}
+    <div class="alert alert-warning">
+        Эти VIN уже встречаются в реестре несколько раз. Записи по ним требуют сверки.
+        <ul class="mb-0">
+            {% for vin in duplicate_vins %}<li>{{ vin }}</li>{% endfor %}
+        </ul>
+    </div>
+{% endif %}
 {% for title, vehicles in [('Добавленные ТС', added), ('Обновлённые ТС', updated)] %}
     {% if vehicles %}
         <details class="mb-3" open>
