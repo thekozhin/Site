@@ -58,6 +58,7 @@ from zoneinfo import ZoneInfo
 from yandex_mail import MAIL_TASK_AUTHOR, MailError, YandexRequests
 from task_import_matching import active_repairs_for_board
 from repair_work_top import top_repair_work
+from vehicle_excel_sync import ELECTRIC_CONTRACTS, PARK_BY_SITE, read_vehicle_rows
 from repair_plan import fetch_repair_plans, read_repair_plans, save_repair_plans
 
 
@@ -1170,6 +1171,72 @@ def add_elcar():
         return redirect(url_for('electrobuses'))
 
     return render_template('edit_elcar.html', elcar=None)
+
+
+@application.context_processor
+def vehicle_sync_menu():
+    if not current_user.is_authenticated or current_user.username not in allowed_usernames:
+        return {}
+    parks = set(PARK_BY_SITE.values())
+    if current_user.username != 'admin':
+        parks.intersection_update(session.get('available_parks', []))
+    return {'vehicle_sync_parks': sorted(parks)}
+
+
+@application.post('/vehicles/sync-excel')
+@login_required
+def sync_vehicles_excel():
+    from zipfile import BadZipFile
+    from xml.etree.ElementTree import ParseError
+
+    parks = set(vehicle_sync_menu().get('vehicle_sync_parks', ()))
+    selected = request.form.get('park')
+    if not parks or (selected != 'all' and selected not in parks):
+        abort(403)
+    upload = request.files.get('fleet_file')
+    if not upload or not upload.filename.lower().endswith('.xlsx'):
+        flash('Выберите файл Excel в формате .xlsx.', 'error')
+        return redirect(url_for('buses'))
+    try:
+        incoming = read_vehicle_rows(upload.stream, parks if selected == 'all' else {selected})
+        existing = {}
+        for model in (Car, Elcar):
+            query = model.query.filter(model.vin.in_(list(incoming))).with_for_update()
+            for vehicle in query:
+                vin = vehicle.vin.strip().upper()
+                if vin in existing:
+                    raise ValueError(f'VIN {vin} уже встречается в реестре несколько раз')
+                existing[vin] = vehicle
+        updated = created = 0
+        for vin, fields in incoming.items():
+            model = Elcar if fields['contract'] in ELECTRIC_CONTRACTS else Car
+            vehicle = existing.get(vin)
+            if vehicle is None:
+                db.session.add(model(**fields))
+                created += 1
+                continue
+            if vehicle.location not in parks:
+                raise ValueError(f'Нет доступа к текущему парку ТС с VIN {vin}')
+            if not isinstance(vehicle, model):
+                raise ValueError(f'Тип ТС с VIN {vin} в реестре отличается от типа договора')
+            if vehicle.bort != fields['bort'] or vehicle.models != fields['models']:
+                _preserve_completed_vehicle_history(vehicle, fields['bort'], vehicle.location)
+                vehicle.bort = fields['bort']
+                vehicle.models = fields['models']
+                updated += 1
+        db.session.commit()
+        flash(f'Синхронизация завершена. Добавлено {created}, обновлено {updated}.', 'success')
+    except ValueError as error:
+        db.session.rollback()
+        flash(str(error), 'error')
+    except (BadZipFile, ParseError, OSError, KeyError):
+        db.session.rollback()
+        flash('Не удалось прочитать книгу Excel.', 'error')
+    except SQLAlchemyError:
+        db.session.rollback()
+        application.logger.exception('Сбой синхронизации парка из Excel')
+        flash('Не удалось сохранить изменения реестра ТС.', 'error')
+    return redirect(url_for('buses'))
 
 
 def _preserve_completed_vehicle_history(vehicle, new_board, new_park):

@@ -82,6 +82,11 @@
                                 <li>
                                     <a class="dropdown-item {{ 'active' if request.endpoint == 'electrobuses' else '' }}"
                                        href="{{ url_for('electrobuses') }}">Электробусы</a></li>
+                                {% if vehicle_sync_parks %}
+                                    <li><hr class="dropdown-divider"></li>
+                                    <li><button type="button" class="dropdown-item" data-bs-toggle="modal"
+                                                data-bs-target="#vehicleSyncModal">Синхронизация парка</button></li>
+                                {% endif %}
                             </ul>
                         </li>
                         <li><a href="{{ url_for('reports') }}"
@@ -368,6 +373,34 @@
         {% endif %}
         {% block body %}{% endblock %}
     </main>
+{% if vehicle_sync_parks %}
+<div class="modal fade" id="vehicleSyncModal" tabindex="-1" aria-labelledby="vehicleSyncTitle" aria-hidden="true">
+    <div class="modal-dialog">
+        <form class="modal-content" method="post" action="{{ url_for('sync_vehicles_excel') }}" enctype="multipart/form-data">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="vehicleSyncTitle">Синхронизация парка</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label for="vehicleSyncPark" class="form-label">Парк</label>
+                <select id="vehicleSyncPark" name="park" class="form-select mb-3" required>
+                    <option value="all">Все парки</option>
+                    {% for park in vehicle_sync_parks %}
+                        <option value="{{ park }}" {{ 'selected' if park == session.get('selected_park') else '' }}>{{ park }}</option>
+                    {% endfor %}
+                </select>
+                <label for="vehicleSyncFile" class="form-label">Файл Excel</label>
+                <input id="vehicleSyncFile" class="form-control" type="file" name="fleet_file" accept=".xlsx" required>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-primary" type="submit">Синхронизировать</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
 </div>
 
 {% if current_user.is_authenticated %}
