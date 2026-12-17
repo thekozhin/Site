@@ -306,6 +306,10 @@ PARK_TO_LOCATION = {
         "bus": "Ясенево автобусы",
         "elbus": None  # Предполагается, нет электробусов
     },
+    "Нагатино": {
+        "bus": "Нагатино автобусы",
+        "elbus": "Нагатино электробусы",
+    },
 }
 
 TAG_CHOICES = {
@@ -366,6 +370,7 @@ PARK_NAME = {
     '14 парк': 'Теплый Стан',
     'Красная Пахра': "Красная Пахра",
     '18 парк': "Ясенево",
+    'Нагатино': 'Нагатино',
 }
 
 # для объяденения парков
@@ -374,6 +379,7 @@ PARK_GROUPS = {
     '14 парк': ['1 парк', '14 парк'],
     'Красная Пахра': ['Красная Пахра', '18 парк'],
     '18 парк': ['Красная Пахра', '18 парк'],
+    'Нагатино': ['Нагатино'],
 }
 
 # Телефоны СТО по паркам
@@ -957,7 +963,7 @@ def electrobuses():
     available_parks = session.get('available_parks', [])
 
     # Парк из фильтра в URL (?park=...)
-    park_filter = request.args.get('park')
+    park_filter = 'Нагатино' if selected_park == 'Нагатино' else request.args.get('park')
 
     query = Elcar.query
 
@@ -1324,7 +1330,7 @@ def buses():
     available_parks = session.get('available_parks', [])
 
     # Парк из фильтра в URL (?park=...)
-    park_filter = request.args.get('park', 'all')
+    park_filter = 'Нагатино' if selected_park == 'Нагатино' else request.args.get('park', 'all')
 
     query = Car.query
 
@@ -1877,7 +1883,9 @@ def about():
     if not available_parks:
         return render_template('about.html', tasks=[], pagination=None, search_term=search_term)
 
-    archive_parks = available_parks if search_term or not selected_park else [selected_park]
+    archive_parks = [selected_park] if selected_park == 'Нагатино' else (
+        available_parks if search_term or not selected_park else [selected_park]
+    )
     query = Task.query.filter(Task.status == 'completed', Task.park.in_(archive_parks))
 
     date_from = request.args.get('date_from', '').strip()
@@ -1922,7 +1930,7 @@ def about():
         legacy_boards = set()
         for model in (Car, Elcar):
             vehicles = model.query.with_entities(model.bort, model.vin, model.location).filter(
-                model.location.in_(available_parks),
+                model.location.in_(archive_parks if selected_park == 'Нагатино' else available_parks),
                 db.or_(
                     model.bort.ilike(board_search),
                     model.vin.ilike(vehicle_search),
@@ -2623,7 +2631,7 @@ def add_comment(task_id):
 def reports():
     tz = pytz.timezone("Europe/Moscow")
     now_dt = datetime.now(tz)
-    selected_park = session.get('selected_park', '').strip().lower().replace('_', ' ')
+    selected_park = (session.get('selected_park') or '').strip().replace('_', ' ')
 
     if selected_park == '1':
         selected_park = '1 парк'
@@ -2643,8 +2651,7 @@ def reports():
     # 3. Оптимизированные запросы к БД (фильтрация средствами SQL)
     date_query = Date.query.order_by(Date.id)
     if selected_park:
-        # Используем func.lower для регистронезависимого поиска на уровне БД
-        date_query = date_query.filter(func.lower(Date.park) == selected_park)
+        date_query = date_query.filter(Date.park == selected_park)
     filtered_dates = date_query.all()
 
     # Для FleetSize: если zones — это JSON или связь, фильтрация зависит от структуры моделей.
@@ -2653,7 +2660,7 @@ def reports():
     filtered_fleet = []
     for fleet in FleetSize.query.all():
         zones = [z.lower().strip() for z in fleet.zones]
-        if not selected_park or selected_park in zones:
+        if not selected_park or selected_park.lower() in zones:
             filtered_fleet.append(fleet)
 
     # 4. Подсчет заявок
@@ -3829,7 +3836,8 @@ def update_mileage():
 
 @application.route('/eto/export_xlsx')
 def eto_export_xlsx():
-    cars = Car.query.filter_by(location="14 парк").order_by(Car.bort).all()
+    park = session.get('selected_park') or "14 парк"
+    cars = Car.query.filter_by(location=park).order_by(Car.bort).all()
     today = date.today()
 
     # Создаём книгу и лист
@@ -3878,15 +3886,15 @@ def eto_export_xlsx():
 @application.route('/eto/save_history')
 def eto_save_history():
     try:
-        save_history()
+        save_history(session.get('selected_park') or "14 парк")
         flash("Пробеги и суточный пробег сохранены.", "success")
     except Exception as e:
         flash(f"Ошибка при сохранении истории пробега: {e}", "error")
     return redirect(url_for('eto'))
 
 
-def save_history():
-    cars = Car.query.filter_by(location="14 парк").order_by(Car.bort).all()
+def save_history(park="14 парк"):
+    cars = Car.query.filter_by(location=park).order_by(Car.bort).all()
     today = date.today()
     yesterday = today - timedelta(days=1)
 
@@ -4570,7 +4578,9 @@ def evacuation():
 @application.route('/get_vehicles')
 def get_vehicles():
     query = request.args.get('q', '')
-    selected_park = request.args.get('park', session.get('selected_park', ''))
+    selected_park = session.get('selected_park', '')
+    if selected_park != 'Нагатино':
+        selected_park = request.args.get('park', selected_park)
     available_parks = session.get('available_parks', [])
 
     # Проверяем доступ к парку
@@ -4797,6 +4807,9 @@ def detect_to_park(value):
 
     if not text:
         return None
+
+    if 'нагатино' in text:
+        return 'Нагатино'
 
     if '1-й' in text and 'коньково' in text:
         return '1 парк'
