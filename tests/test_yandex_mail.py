@@ -166,9 +166,80 @@ def test_sent_replies_are_checked_in_one_date_query_using_exact_headers():
     assert mailbox.reply_parents_since(date(2026, 11, 23)) == {'<first@example.org>', '<second@example.org>'}
     assert mailbox.has_reply('<first@example.org>', datetime(2026, 11, 23, 9, tzinfo=MOSCOW))
     assert not mailbox.has_reply('<ancestor@example.org>', datetime(2026, 11, 23, 9, tzinfo=MOSCOW))
-    assert mailbox.imap.uid.call_args_list[0].args == ('SEARCH', None, 'SINCE', '22-Nov-2026')
+    assert mailbox.imap.uid.call_args_list[0].args == ('SEARCH', None, 'UNDELETED', 'SINCE', '22-Nov-2026')
     assert mailbox.imap.uid.call_count == 2
 
+
+
+@pytest.mark.parametrize('new_generation', [500, 501])
+def test_fetch_reconnects_at_failed_batch_only_with_same_uidvalidity(monkeypatch, new_generation):
+    first, second = Mock(), Mock()
+    first.select.return_value = second.select.return_value = 'OK', [b'3']
+    first.response.return_value = 'UIDVALIDITY', [b'500']
+    second.response.return_value = 'UIDVALIDITY', [str(new_generation).encode()]
+    first.uid.side_effect = [('OK', [(b'UID 1', b'first')]), imaplib.IMAP4.abort('BYE')]
+    second.uid.side_effect = [('OK', [(b'UID 2', b'second')]), ('OK', [(b'UID 3', b'third')])]
+    monkeypatch.setattr(imaplib, 'IMAP4_SSL', Mock(side_effect=[first, second]))
+
+    with YandexMailbox(ADDRESS, 'mock-secret') as mailbox:
+        mailbox._select('INBOX')
+        batches = mailbox._fetch([b'1', b'2', b'3'], 'UID', purpose='test', batch_size=1)
+        assert next(batches) == (b'UID 1', b'first')
+        if new_generation == 500:
+            assert list(batches) == [(b'UID 2', b'second'), (b'UID 3', b'third')]
+            assert [call.args[1] for call in second.uid.call_args_list] == [b'2', b'3']
+        else:
+            with pytest.raises(ImapConnectionError, match='UIDVALIDITY'):
+                next(batches)
+            second.uid.assert_not_called()
+        first.shutdown.assert_called_once()
+
+
+def test_sent_headers_reuse_only_current_undeleted_uids_and_generation():
+    cache = yandex_mail.SentReplyHeaders()
+
+    def mailbox(generation, responses):
+        mail = YandexMailbox(ADDRESS, 'mock-secret', 'Sent', sent_headers=cache)
+        mail.imap = Mock()
+        mail.imap.select.return_value = 'OK', [b'3']
+        mail.imap.response.return_value = 'UIDVALIDITY', [str(generation).encode()]
+        mail.imap.uid.side_effect = responses
+        return mail
+
+    first = mailbox(500, [('OK', [b'1 2']), ('OK', [
+        (b'1 (UID 1 FLAGS ()', b'In-Reply-To: <deleted@example.org>\r\n\r\n'),
+        (b'2 (UID 2 FLAGS ()', b'In-Reply-To: <retained@example.org>\r\n\r\n'),
+    ])])
+    assert first.reply_parents_since(date(2026, 11, 23)) == {'<deleted@example.org>', '<retained@example.org>'}
+    second = mailbox(500, [('OK', [b'2 3']), ('OK', [
+        (b'3 (UID 3 FLAGS ()', b'In-Reply-To: <new@example.org>\r\n\r\n'),
+    ])])
+    assert second.reply_parents_since(date(2026, 11, 23)) == {'<retained@example.org>', '<new@example.org>'}
+    assert second.imap.uid.call_args.args[1] == b'3'
+    third = mailbox(501, [('OK', [b'2']), ('OK', [
+        (b'2 (UID 2 FLAGS ()', b'In-Reply-To: <different@example.org>\r\n\r\n'),
+    ])])
+    assert third.reply_parents_since(date(2026, 11, 23)) == {'<different@example.org>'}
+
+
+def test_lookup_loads_mobile_repair_note_before_detaching_task(app_ctx):
+    mod = app_ctx
+    task = mod.Task(board_number='164076', description='ТО-1', park=PARK, status='completed',
+                    tag='success', created_at=datetime(2026, 11, 20), completed_at=datetime(2026, 11, 21),
+                    yandex_reply_lookup=True)
+    task.repair_note = mod.TaskRepairNote(note='ТО выполнено', author='Мастер', saved_at=datetime(2026, 11, 21),
+                                        source_tag='to', ready=True)
+    mod.db.session.add(task)
+    mod.db.session.commit()
+    task_id = task.id
+    mod.db.session.remove()
+    mail = Mock(spec=YandexMailbox)
+    mail.unanswered.return_value = []
+
+    mod.yandex_requests.resolve_reply_lookups(mail, ADDRESS, {PARK: 'INBOX'}, task_id=task_id)
+
+    mail.unanswered.assert_called_once_with('INBOX', datetime(2026, 11, 19), board_number='164076')
+    assert not mod.db.session.get(mod.Task, task_id).yandex_reply_lookup
 
 def test_scheduled_import_reopens_imap_after_disconnect(app_ctx, monkeypatch):
     requests = app_ctx.yandex_requests

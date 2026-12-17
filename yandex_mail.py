@@ -10,6 +10,7 @@ import re
 import smtplib
 import socket
 import ssl
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -21,7 +22,7 @@ from email.utils import format_datetime, parsedate_to_datetime
 from io import BytesIO
 from pathlib import Path, PurePath
 from tempfile import NamedTemporaryFile
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 from time import monotonic, sleep, time as unix_time
 from uuid import UUID, uuid4
 from zipfile import ZipFile
@@ -36,6 +37,7 @@ from openpyxl import load_workbook
 from requests.certs import where as ca_bundle
 from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import selectinload
 
 from task_import_matching import active_repairs_for_board, manual_repair_candidates, match_imported_repair
 
@@ -350,12 +352,37 @@ def _connection_error_code(error):
     return type(error).__name__
 
 
+class SentReplyHeaders:
+    """Кеш неизменяемых заголовков, привязанных к поколению папки и UID."""
+
+    def __init__(self):
+        self.entries = OrderedDict()
+        self.lock = Lock()
+
+    def get(self, key):
+        with self.lock:
+            value = self.entries.get(key)
+            if value is not None:
+                self.entries.move_to_end(key)
+            return value
+
+    def put(self, key, parents):
+        with self.lock:
+            self.entries[key] = frozenset(parents)
+            self.entries.move_to_end(key)
+            if len(self.entries) > 10000:
+                self.entries.popitem(last=False)
+
+
 class YandexMailbox:
-    def __init__(self, address, password, sent_folder=None, *, oauth_token=None, logger=None):
+    def __init__(self, address, password, sent_folder=None, *, oauth_token=None, logger=None, sent_headers=None):
         """Настроить адрес, режим авторизации и параметры соединений."""
         login, _, domain = address.partition('@')
         self.username = login if domain in ('yandex.ru', 'yandex.com', 'ya.ru') else address
         self.password = password
+        self.address = address
+        self.sent_headers = sent_headers
+        self.fetch_reconnects = 0
         self.oauth_payload = f'user={address}\x01auth=Bearer {oauth_token}\x01\x01' if oauth_token else None
         self.logger = logger if logger is not None else logging.getLogger(__name__)
         self.sent_folder = _imap_folder(sent_folder) if sent_folder else None
@@ -373,6 +400,14 @@ class YandexMailbox:
         self.selected_uid_validity = None
         self.original_uid_hints.clear()
         self.sent_parents_since = None
+        self.fetch_reconnects = 0
+        self._connect_imap()
+        return self
+
+    def _connect_imap(self):
+        """Открыть IMAP-соединение без сброса результатов текущего обхода."""
+        self.selected = None
+        self.selected_uid_validity = None
         host = OAUTH_IMAP_HOST if self.oauth_payload else IMAP_HOST
         method = 'XOAUTH2' if self.oauth_payload else 'LOGIN'
         try:
@@ -387,10 +422,13 @@ class YandexMailbox:
             else:
                 self.imap.login(self.username, self.password)
         except (imaplib.IMAP4.error, OSError) as exc:
-            self.__exit__()
+            with suppress(imaplib.IMAP4.error, OSError):
+                if self.reply_deadline is not None:
+                    self.imap.shutdown()
+                else:
+                    self.imap.logout()
             error_type = ImapConnectionError if isinstance(exc, (imaplib.IMAP4.abort, OSError)) else MailError
             raise error_type(f'IMAP {host}:{IMAP_PORT}, сбой авторизации {method} ({_connection_error_code(exc)}).') from None
-        return self
 
     def __exit__(self, *_):
         """Закрыть IMAP и SMTP после обработки."""
@@ -404,17 +442,17 @@ class YandexMailbox:
     def _imap_timeout(self):
         """Определить допустимое время операции IMAP в текущем проходе."""
         if self.reply_deadline is None:
-            return 10
+            return 20
         remaining = self.reply_deadline - monotonic()
         if remaining <= 0:
             raise ReplyPassExpired
-        return min(10, remaining)
+        return min(20, remaining)
 
     def _imap_call(self, operation, method, *args, **kwargs):
         """Выполнить команду IMAP и оформить ошибку с контекстом команды."""
-        if self.reply_deadline is not None:
-            self.imap.sock.settimeout(self._imap_timeout())
         try:
+            if self.reply_deadline is not None:
+                self.imap.sock.settimeout(self._imap_timeout())
             return method(*args, **kwargs)
         except (imaplib.IMAP4.abort, OSError) as exc:
             reason = _connection_error_code(exc)
@@ -506,13 +544,32 @@ class YandexMailbox:
                              criteria or 'общий', len(uids), elapsed)
         return uids
 
+    def _fetch_batch(self, batch, fields):
+        """Повторить чтение пакета после обрыва, если UID по-прежнему действительны."""
+        try:
+            return self._uid('FETCH', b','.join(batch), f'({fields})')
+        except ImapConnectionError:
+            if self.selected is None or not self.selected_uid_validity or self.fetch_reconnects >= 3:
+                raise
+            folder, readonly = self.selected
+            generation = self.selected_uid_validity
+            self.fetch_reconnects += 1
+            with suppress(imaplib.IMAP4.error, OSError):
+                self.imap.shutdown()
+            self._connect_imap()
+            self._select(folder, readonly=readonly)
+            if self.selected_uid_validity != generation:
+                raise ImapConnectionError('IMAP: UIDVALIDITY изменился при переподключении.')
+            self.logger.info('yandex-mail: IMAP переподключён, повтор чтения пакета из %s писем', len(batch))
+            return self._uid('FETCH', b','.join(batch), f'({fields})')
+
     def _fetch(self, uids, fields, *, purpose, batch_size=64):
         """Считать заголовки или содержимое письма пакетами по UID."""
         for start in range(0, len(uids), batch_size):
             batch = uids[start:start + batch_size]
             started = monotonic()
             try:
-                values = self._uid('FETCH', b','.join(batch), f'({fields})')
+                values = self._fetch_batch(batch, fields)
             except (ImapConnectionError, ImapCommandError) as exc:
                 raise type(exc)(
                     f'{exc} FETCH: {purpose}, писем в пакете={len(batch)}, '
@@ -626,17 +683,31 @@ class YandexMailbox:
         cached = self.sent_parents_since
         if cached is not None and received_day >= cached[0]:
             return cached[1]
-        self._select(self._sent_folder())
+        folder = self._sent_folder()
+        self._select(folder)
         search_day = received_day - timedelta(days=1) if received_day > date.min else received_day
-        # Яндекс может зависнуть на SEARCH по заголовкам. Ищем по дате
-        # и сверяем заголовки ответов локально, без загрузки тела писем.
-        uids = self._search('SINCE', _imap_date(search_day))
+        # Каждый обход сверяет актуальные UID неудалённых писем, а их неизменяемые
+        # заголовки можно использовать повторно в рамках одного процесса.
+        uids = self._search('UNDELETED', 'SINCE', _imap_date(search_day))
+        scope = (self.address, folder, self.selected_uid_validity)
+        use_cache = self.sent_headers is not None and bool(self.selected_uid_validity)
         parents = set()
-        for flags, raw in self._fetch(uids, 'UID FLAGS BODY.PEEK[HEADER.FIELDS (IN-REPLY-TO REFERENCES)]',
+        missing = []
+        for uid in uids:
+            value = self.sent_headers.get((*scope, uid)) if use_cache else None
+            if value is None:
+                missing.append(uid)
+            else:
+                parents.update(value)
+        for flags, raw in self._fetch(missing, 'UID FLAGS BODY.PEEK[HEADER.FIELDS (IN-REPLY-TO REFERENCES)]',
                                       purpose='заголовки отправленных ответов'):
             if b'\\deleted' not in {flag.lower() for flag in imaplib.ParseFlags(flags)}:
                 headers = BytesParser(policy=policy.default).parsebytes(raw, headersonly=True)
-                parents.update(_reply_parent(headers))
+                reply_parents = _reply_parent(headers)
+                parents.update(reply_parents)
+                uid = re.search(rb'\bUID (\d+)', flags)
+                if use_cache and uid:
+                    self.sent_headers.put((*scope, uid[1]), reply_parents)
         self.sent_parents_since = received_day, parents
         return parents
 
@@ -1233,6 +1304,7 @@ class YandexRequests:
         self.vehicle_models = (Car, Elcar)
         self.reply_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='yandex-mail-reply')
         self.reply_slots = BoundedSemaphore(8)
+        self.sent_headers = SentReplyHeaders()
 
         class MailRequest(db.Model):
             __tablename__ = 'yandex_mail_request'
@@ -1351,7 +1423,7 @@ class YandexRequests:
             if not password:
                 raise MailError('Укажите YANDEX_MAIL_APP_PASSWORD в .env.')
         return YandexMailbox(address, password, os.getenv('YANDEX_MAIL_SENT_FOLDER'),
-                             oauth_token=oauth_token, logger=self.app.logger)
+                             oauth_token=oauth_token, logger=self.app.logger, sent_headers=self.sent_headers)
 
     @staticmethod
     def folders():
@@ -1595,7 +1667,7 @@ class YandexRequests:
                                    tasks.completed_at.is_not(None), tasks.park.in_(folders))
         if task_id is not None:
             query = query.filter_by(id=task_id)
-        pending = query.order_by(tasks.id).limit(25).all()
+        pending = query.options(selectinload(tasks.repair_note)).order_by(tasks.id).limit(25).all()
         self.db.session.remove()
         for task in pending:
             folder = folders[task.park]
