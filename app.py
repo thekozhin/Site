@@ -308,7 +308,7 @@ PARK_TO_LOCATION = {
     },
     "Нагатино": {
         "bus": "Нагатино автобусы",
-        "elbus": "Нагатино электробусы",
+        "elbus":  None  # Предполагается, нет электробусов
     },
 }
 
@@ -388,6 +388,7 @@ STATION_PHONES = {
     "14 парк": "8(915)370-30-14",
     "Красная Пахра": "8(915)358-54-34",
     "18 парк": "8(916)330-29-46",
+    "Нагатино": "8(000)000-00-00",
 }
 
 # Адреса для эвакуации по паркам
@@ -396,6 +397,7 @@ EVACUATION_ADDRESSES = {
     "14 парк": "г. Москва, Малая Очаковская улица, 8с1",
     "Красная Пахра": "г. Москва, район Троицк, квартал № 92, 1с2",
     "18 парк": "г. Москва, Новоясеневский проспект, 4с2",
+    "Нагатино": "г. Москва, Нагатинская улица, 4Ас2",
 }
 
 # Словарь для парков и их Telegram чатов
@@ -424,7 +426,7 @@ ELCAR1440_CONTRACTS = (
 )
 
 # Графи ТО редактировать
-ALLOWED_USERS = ['plotnikovmi', 'admin', 'kulebakinin', 'korolevbs', 'bezzemelnayaay', 'morozovva', 'kossakovskyiis','dolgopolovay', 'kirsh']
+ALLOWED_USERS = ['plotnikovmi', 'admin', 'kulebakinin', 'korolevbs', 'bezzemelnayaay', 'morozovva', 'kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps']
 
 TELEGRAM_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')  # токен берём из окружения (.env)
 

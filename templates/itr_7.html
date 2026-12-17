@@ -15,7 +15,7 @@
     Не подтвержденные заявки {{ tasks_rejected }}
     ТО {{ tasks_to }}
     ЕТО Автобусы - {{ eto_passed }} ({{ eto_percentage|round(2) }}%)
-    {%- if selected_park in ['Красная Пахра','1 парк','Нагатино'] %}
+    {%- if selected_park in ['Красная Пахра','1 парк'] %}
         ЕТО Электробусы - {{ eto_passed_el }} ({{ eto_percentage_el|round(2) }}%)
     {%- endif %}
     Закрыто н\ч {{ manual.get('Закрыто н\\ч', 0) }}
