@@ -35,6 +35,20 @@ YANDEX_MAIL_FOLDERS='{"14 парк":"INBOX","1 парк":"1АП NEW"}'
 INCONTROL_CLOSURE_PARKS='14 парк,1 парк'
 ```
 
+Для отдельного почтового ящика задайте дополнительные параметры. Например, для Нагатино:
+
+```dotenv
+YANDEX_MAIL_ADDITIONAL_ENABLED=1
+YANDEX_MAIL_ADDITIONAL_ADDRESS=kamaz9ap@yandex.ru
+YANDEX_MAIL_ADDITIONAL_APP_PASSWORD=
+YANDEX_MAIL_ADDITIONAL_FOLDERS='{"Нагатино":"INBOX"}'
+```
+
+В `YANDEX_MAIL_ADDITIONAL_APP_PASSWORD` указывается пароль приложения «Почта» для этого ящика.
+При необходимости задайте `YANDEX_MAIL_ADDITIONAL_IMPORT_FROM` и `YANDEX_MAIL_ADDITIONAL_SENT_FOLDER`.
+Если дата импорта не указана, используется `YANDEX_MAIL_IMPORT_FROM`. Папка отправленных определяется по IMAP.
+Почтовые ящики обрабатываются независимо, каждый парк должен относиться к одному ящику.
+
 ## Вход через OAuth
 
 Яндекс Почта поддерживает OAuth для IMAP и SMTP. Зарегистрируйте приложение для доступа к API. Выберите `mail:imap_full` для чтения, отметки об ответе и сохранения отправленного письма, а также `mail:smtp` для отправки. [Регистрация приложения](https://yandex.ru/dev/id/doc/ru/register-api) · [Права Яндекс Почты](https://yandex.ru/support/yandex-360/business/mail/ru/web/security/oauth.html)
