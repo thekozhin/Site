@@ -1137,7 +1137,7 @@ class MailReconciliationIndex:
 
     def sent_scope(self, address):
         """Отделить прогресс разных настроенных папок отправленных."""
-        return self.key(address, 'sent', os.getenv('YANDEX_MAIL_SENT_FOLDER', ''))
+        return self.key(address, 'sent', self.integration.sent_folder(address) or '')
 
     def create_tables(self):
         """Создать таблицы индекса отдельной командой Flask."""
@@ -1239,7 +1239,6 @@ class MailReconciliationIndex:
         """Синхронизировать папки независимо, сохраняя прогресс при сбое одной из них."""
         if not self.integration.enabled():
             return {'status': 'disabled'}
-        address, auth = self.integration._auth_settings()
         now = datetime.now(MOSCOW).replace(tzinfo=None)
         retention = now - timedelta(days=self.RETENTION_DAYS)
         for model, column in ((self.Original, self.Original.received_at), (self.Reply, self.Reply.sent_at)):
@@ -1247,20 +1246,21 @@ class MailReconciliationIndex:
         self.db.session.commit()
         self.db.session.remove()
         complete = True
-        for folder in (None, *self.integration.folders().values()):
-            try:
-                with self.integration._mailbox(address, auth) as mail:
-                    mail.reply_deadline = monotonic() + self.FOLDER_SECONDS
-                    complete = self.sync_folder(mail, address, folder, now) and complete
-            except (MailError, ReplyPassExpired, OSError) as exc:
-                complete = False
-                self.db.session.rollback()
-                self.integration.app.logger.warning(
-                    'summary-mail-index: папка=%s, %s', folder or 'отправленные',
-                    str(exc) if isinstance(exc, MailError) else type(exc).__name__,
-                )
-            finally:
-                self.db.session.remove()
+        for address, auth in self.integration.accounts():
+            for folder in (None, *self.integration.folders_for(address).values()):
+                try:
+                    with self.integration._mailbox(address, auth) as mail:
+                        mail.reply_deadline = monotonic() + self.FOLDER_SECONDS
+                        complete = self.sync_folder(mail, address, folder, now) and complete
+                except (MailError, ReplyPassExpired, OSError) as exc:
+                    complete = False
+                    self.db.session.rollback()
+                    self.integration.app.logger.warning(
+                        'summary-mail-index: папка=%s, %s', folder or 'отправленные',
+                        str(exc) if isinstance(exc, MailError) else type(exc).__name__,
+                    )
+                finally:
+                    self.db.session.remove()
         return {'status': 'ok' if complete else 'partial'}
 
     def read(self, park, boards, cutoff):
@@ -1271,7 +1271,7 @@ class MailReconciliationIndex:
             folder = self.integration.folders().get(park)
             if not folder:
                 return [], None, 'Почта для выбранного парка отключена.'
-            address = self.integration.address()
+            address = self.integration.address_for_park(park)
             scope = self.key(address, 'incoming', folder)
             sent_scope = self.sent_scope(address)
             original, reply = self.Original, self.Reply
@@ -1378,6 +1378,13 @@ class YandexRequests:
         """Обработать очередь, импортировать письма и обновить индекс для сверки."""
         self.run(replies_only=True)
         result = self.run(import_only=True)
+        if self.additional_enabled():
+            self.run(replies_only=True, additional=True)
+            extra = self.run(import_only=True, additional=True)
+            if result.get('status', 'ok') == 'ok' and extra.get('status', 'ok') == 'ok':
+                result = {key: value + extra.get(key, 0) for key, value in result.items()}
+            elif result.get('status', 'ok') == 'ok':
+                result = extra
         record_result('yandex_mail_sync', result)
         self.summary_index.run()
         return result
@@ -1398,20 +1405,41 @@ class YandexRequests:
         return os.getenv('YANDEX_MAIL_ENABLED') == '1'
 
     @staticmethod
-    def address():
+    def additional_enabled():
+        """Разрешить независимый обход дополнительного почтового ящика."""
+        return os.getenv('YANDEX_MAIL_ADDITIONAL_ENABLED') == '1'
+
+    @staticmethod
+    def address(additional=False):
         """Прочитать и проверить настроенный адрес почты."""
-        address = os.getenv('YANDEX_MAIL_ADDRESS', '').strip().lower()
+        key = 'YANDEX_MAIL_ADDITIONAL_ADDRESS' if additional else 'YANDEX_MAIL_ADDRESS'
+        address = os.getenv(key, '').strip().lower()
         if not re.fullmatch(r'[a-z0-9_.+-]+@[a-z0-9.-]+\.[a-z]{2,}', address):
-            raise MailError('Укажите YANDEX_MAIL_ADDRESS в .env.')
+            raise MailError(f'Укажите {key} в .env.')
+        if additional and address == os.getenv('YANDEX_MAIL_ADDRESS', '').strip().lower():
+            raise MailError('Дополнительный почтовый ящик должен иметь отдельный адрес.')
         return address
 
-    def _auth_settings(self):
+    def _is_additional(self, address):
+        return self.additional_enabled() and address == self.address(additional=True)
+
+    def _auth_settings(self, additional=False):
         """Выбрать OAuth или пароль приложения для подключения."""
-        address = self.address()
-        auth = os.getenv('YANDEX_MAIL_AUTH', 'password').strip().lower()
+        address = self.address(additional=additional)
+        auth = 'password' if additional else os.getenv('YANDEX_MAIL_AUTH', 'password').strip().lower()
         if auth not in ('password', 'oauth'):
             raise MailError('Укажите YANDEX_MAIL_AUTH=password или YANDEX_MAIL_AUTH=oauth.')
         return address, auth
+
+    def accounts(self):
+        """Вернуть параметры всех включённых почтовых ящиков."""
+        yield self._auth_settings()
+        if self.additional_enabled():
+            yield self._auth_settings(additional=True)
+
+    def sent_folder(self, address):
+        key = 'YANDEX_MAIL_ADDITIONAL_SENT_FOLDER' if self._is_additional(address) else 'YANDEX_MAIL_SENT_FOLDER'
+        return os.getenv(key)
 
     def _mailbox(self, address, auth):
         """Создать почтовый клиент с выбранным способом входа."""
@@ -1419,43 +1447,69 @@ class YandexRequests:
         if auth == 'oauth':
             oauth_token = YandexMailOAuth(address).access_token()
         else:
-            password = os.getenv('YANDEX_MAIL_APP_PASSWORD', '').strip()
+            key = 'YANDEX_MAIL_ADDITIONAL_APP_PASSWORD' if self._is_additional(address) else 'YANDEX_MAIL_APP_PASSWORD'
+            password = os.getenv(key, '').strip()
             if not password:
-                raise MailError('Укажите YANDEX_MAIL_APP_PASSWORD в .env.')
-        return YandexMailbox(address, password, os.getenv('YANDEX_MAIL_SENT_FOLDER'),
+                raise MailError(f'Укажите {key} в .env.')
+        return YandexMailbox(address, password, self.sent_folder(address),
                              oauth_token=oauth_token, logger=self.app.logger, sent_headers=self.sent_headers)
 
     @staticmethod
-    def folders():
-        """Прочитать соответствие парков и папок IMAP."""
+    def _read_folders(additional=False):
+        """Прочитать соответствие парков и папок одного ящика IMAP."""
+        key = 'YANDEX_MAIL_ADDITIONAL_FOLDERS' if additional else 'YANDEX_MAIL_FOLDERS'
+        default = '{}' if additional else json.dumps(PILOT_FOLDERS)
         try:
-            folders = json.loads(os.getenv('YANDEX_MAIL_FOLDERS', json.dumps(PILOT_FOLDERS)))
+            folders = json.loads(os.getenv(key, default))
         except ValueError:
-            raise MailError('Проверьте формат YANDEX_MAIL_FOLDERS.') from None
+            raise MailError(f'Проверьте формат {key}.') from None
         if not isinstance(folders, dict) or not folders or any(
             not park or len(park) > 50 or not isinstance(folder, str) or not folder.strip()
             or len(folder) > 255 or any(ord(c) < 32 for c in folder)
             for park, folder in folders.items()
         ):
-            raise MailError('YANDEX_MAIL_FOLDERS должен содержать отдельную папку IMAP для каждого парка.')
+            raise MailError(f'{key} должен содержать отдельную папку IMAP для каждого парка.')
         folders = {park: INBOX if folder.strip().upper() == INBOX else folder for park, folder in folders.items()}
         if len(set(folders.values())) != len(folders):
-            raise MailError('У парков должны быть разные папки IMAP.')
+            raise MailError('У парков одного ящика должны быть разные папки IMAP.')
         return folders
 
+    def folders(self):
+        """Вернуть парки всех включённых ящиков для закрытия заявок и сводки."""
+        primary = self._read_folders()
+        if not self.additional_enabled():
+            return primary
+        additional = self._read_folders(additional=True)
+        if primary.keys() & additional.keys():
+            raise MailError('Один парк нельзя привязать к двум почтовым ящикам.')
+        return {**primary, **additional}
+
+    def folders_for(self, address):
+        """Выбрать папки только указанного почтового ящика."""
+        self.folders()
+        return self._read_folders(additional=self._is_additional(address))
+
+    def address_for_park(self, park):
+        """Определить почтовый ящик выбранного парка."""
+        self.folders()
+        if self.additional_enabled() and park in self._read_folders(additional=True):
+            return self.address(additional=True)
+        return self.address()
+
     @staticmethod
-    def _import_start():
+    def _import_start(additional=False):
         """Прочитать начальную дату и время импорта писем."""
-        start_value = os.getenv('YANDEX_MAIL_IMPORT_FROM', '').strip()
+        key = 'YANDEX_MAIL_ADDITIONAL_IMPORT_FROM' if additional else 'YANDEX_MAIL_IMPORT_FROM'
+        start_value = os.getenv(key, os.getenv('YANDEX_MAIL_IMPORT_FROM', '')).strip()
         try:
             return datetime.fromisoformat(start_value) if start_value else None
         except ValueError:
-            raise MailError('Проверьте формат YANDEX_MAIL_IMPORT_FROM (ГГГГ-ММ-ДДTЧЧ:ММ:СС).') from None
+            raise MailError(f'Проверьте формат {key} (ГГГГ-ММ-ДДTЧЧ:ММ:СС).') from None
 
-    def settings(self):
+    def settings(self, additional=False):
         """Собрать настройки подключения, папок и периода импорта."""
-        address, auth = self._auth_settings()
-        return address, auth, self.folders(), self._import_start()
+        address, auth = self._auth_settings(additional=additional)
+        return address, auth, self.folders_for(address), self._import_start(additional=additional)
 
     def _eligible_task(self, task):
         """Проверить, участвует ли заявка этого парка в почтовой обработке."""
@@ -1576,8 +1630,14 @@ class YandexRequests:
         """В фоне найти письмо и отправить ответ для закрытой заявки."""
         try:
             with self.app.app_context():
-                address, auth = self._auth_settings()
-                folders = self.folders()
+                additional = False
+                if self.additional_enabled():
+                    task = self.db.session.get(self.Task, task_id)
+                    if task is not None:
+                        additional = self._is_additional(self.address_for_park(task.park))
+                    self.db.session.remove()
+                address, auth = self._auth_settings(additional=additional)
+                folders = self.folders_for(address)
                 for attempt in range(2):
                     try:
                         with self._mailbox(address, auth) as mail:
@@ -2163,7 +2223,7 @@ class YandexRequests:
         tasks = self.Task
         now = utcnow()
         query = link.query.outerjoin(tasks, tasks.id == link.task_id).filter(
-            link.mailbox == address, link.park.in_(self.folders()),
+            link.mailbox == address, link.park.in_(self.folders_for(address)),
             or_(link.task_id.is_(None), and_(
                 tasks.status == 'completed', tasks.park == link.park, tasks.board_number == link.board_number,
             )),
@@ -2210,7 +2270,7 @@ class YandexRequests:
                                         item.board_number, item.task_id, exc)
         return len(items)
 
-    def _sync(self, *, apply, scheduled=False, replies_only=False, import_only=False, deadline=None):
+    def _sync(self, *, apply, scheduled=False, replies_only=False, import_only=False, deadline=None, additional=False):
         """Выполнить импорт, отправку или оба шага в одном подключении."""
         logger = self.app.logger
         mode = 'по расписанию' if scheduled else ('импорт вручную' if apply else 'просмотр')
@@ -2218,10 +2278,10 @@ class YandexRequests:
         stage = 'настройки'
         try:
             if scheduled:
-                address, auth = self._auth_settings()
-                folders = self.folders()
+                address, auth = self._auth_settings(additional=additional)
+                folders = self.folders_for(address)
             else:
-                address, auth, folders, start = self.settings()
+                address, auth, folders, start = self.settings(additional=additional)
             if auth == 'oauth':
                 stage = 'OAuth'
             mailbox = self._mailbox(address, auth)
@@ -2237,7 +2297,7 @@ class YandexRequests:
                         return
                 stage = 'загрузка заявок'
                 if scheduled:
-                    start = self._import_start()
+                    start = self._import_start(additional=additional)
                 counts = self.import_requests(mail, address, folders, start, apply)
         except ReplyPassExpired:
             logger.info('yandex-mail: лимит времени очереди ответов, остаток обработаем следующим проходом')
@@ -2257,31 +2317,34 @@ class YandexRequests:
             raise MailError(f'{stage}: {error}.') from None
         return counts
 
-    def run(self, *, replies_only=False, import_only=False):
+    def run(self, *, replies_only=False, import_only=False, additional=False):
         """Запустить почтовый обход с ограничением времени и повтором при обрыве."""
         try:
-            if replies_only and not self._has_reply_work():
-                return
+            if replies_only:
+                has_work = self._has_reply_work(additional=True) if additional else self._has_reply_work()
+                if not has_work:
+                    return
             deadline = monotonic() + REPLY_PASS_SECONDS if replies_only else None
             try:
-                return self._sync(apply=True, scheduled=True, replies_only=replies_only, import_only=import_only, deadline=deadline)
+                return self._sync(apply=True, scheduled=True, replies_only=replies_only, import_only=import_only, deadline=deadline, additional=additional)
             except ImapConnectionError:
                 if not (import_only or replies_only):
                     raise
                 self.db.session.remove()
-                return self._sync(apply=True, scheduled=True, replies_only=replies_only, import_only=import_only, deadline=deadline)
+                return self._sync(apply=True, scheduled=True, replies_only=replies_only, import_only=import_only, deadline=deadline, additional=additional)
         except MailError as exc:
             self.db.session.rollback()
             return {'status': 'error', 'message': str(exc)}
 
-    def _has_reply_work(self):
+    def _has_reply_work(self, additional=False):
         """Проверить наличие ответов или поиска писем, готовых к обработке."""
         try:
-            if self._reply_queue(self.address()).first() is not None:
+            address = self.address(additional=additional)
+            if self._reply_queue(address).first() is not None:
                 return True
             tasks = self.Task
             return tasks.query.filter(tasks.status == 'completed', tasks.yandex_reply_lookup.is_(True),
-                                      tasks.completed_at.is_not(None), tasks.park.in_(self.folders())).first() is not None
+                                      tasks.completed_at.is_not(None), tasks.park.in_(self.folders_for(address))).first() is not None
         finally:
             self.db.session.remove()
 
@@ -2322,6 +2385,9 @@ class YandexRequests:
             """Проверить входящие заявки по IMAP."""
             try:
                 counts = self._sync(apply=apply)
+                if self.additional_enabled():
+                    extra = self._sync(apply=apply, additional=True)
+                    counts = {key: value + extra.get(key, 0) for key, value in counts.items()}
             except MailError as exc:
                 raise click.ClickException(str(exc)) from None
             click.echo(json.dumps(counts, ensure_ascii=False))

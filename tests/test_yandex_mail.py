@@ -524,6 +524,71 @@ def test_sent_copy_lookup_does_not_append_an_existing_copy_after_search_error():
     mail.imap.append.assert_not_called()
 
 
+
+def test_additional_mailbox_import_and_reply_use_own_park_and_account(app_ctx, monkeypatch):
+    mod = app_ctx
+    integration = mod.yandex_requests
+    second_address = 'second@yandex.ru'
+    second_park = 'Нагатино'
+    monkeypatch.setenv('YANDEX_MAIL_ADDRESS', ADDRESS)
+    monkeypatch.setenv('YANDEX_MAIL_AUTH', 'password')
+    monkeypatch.setenv('YANDEX_MAIL_APP_PASSWORD', 'primary-test-password')
+    monkeypatch.setenv('YANDEX_MAIL_FOLDERS', '{"14 парк":"INBOX"}')
+    monkeypatch.setenv('YANDEX_MAIL_ADDITIONAL_ENABLED', '1')
+    monkeypatch.setenv('YANDEX_MAIL_ADDITIONAL_ADDRESS', second_address)
+    monkeypatch.setenv('YANDEX_MAIL_ADDITIONAL_APP_PASSWORD', 'secondary-test-password')
+    monkeypatch.setenv('YANDEX_MAIL_ADDITIONAL_FOLDERS', '{"Нагатино":"INBOX"}')
+    monkeypatch.setenv('YANDEX_MAIL_IMPORT_FROM', '2026-11-20')
+    monkeypatch.setenv('YANDEX_MAIL_ADDITIONAL_IMPORT_FROM', '2026-11-25')
+    monkeypatch.setenv('YANDEX_MAIL_ADDITIONAL_SENT_FOLDER', 'OtherSent')
+    assert integration.settings() == (ADDRESS, 'password', {PARK: 'INBOX'}, datetime(2026, 11, 20))
+    assert integration.settings(additional=True) == (second_address, 'password', {second_park: 'INBOX'}, datetime(2026, 11, 25))
+    assert integration._mailbox(second_address, 'password').password == 'secondary-test-password'
+    assert integration._mailbox(ADDRESS, 'password').password == 'primary-test-password'
+    assert integration.sent_folder(second_address) == 'OtherSent'
+    assert integration.folders() == {PARK: 'INBOX', second_park: 'INBOX'}
+    assert integration.address_for_park(second_park) == second_address
+    assert integration.summary_index.sent_scope(ADDRESS) != integration.summary_index.sent_scope(second_address)
+
+    received = datetime.now(MOSCOW)
+    primary, secondary = (fake_mail(received, {ORIGINAL_ID: mail_message(ORIGINAL_ID, ticket, board)})
+                          for ticket, board in [('УА160222071', '164076'), ('УА160222072', '164077')])
+    primary.unanswered.return_value = [[OriginalMail(b'1', ORIGINAL_ID, received, '164076')]]
+    secondary.unanswered.return_value = [[OriginalMail(b'1', ORIGINAL_ID, received, '164077')]]
+    mod.db.session.add_all([mod.Car(bort='164076', location=PARK), mod.Car(bort='164077', location=second_park)])
+    mod.db.session.commit()
+    monkeypatch.setattr(integration, '_mailbox', lambda address, auth: nullcontext({ADDRESS: primary, second_address: secondary}[address]))
+    monkeypatch.setattr(integration.summary_index, 'run', Mock())
+    assert integration.run_cycle(Mock())['created'] == 2
+    assert {(link.mailbox, link.park) for link in integration.model.query.all()} == {(ADDRESS, PARK), (second_address, second_park)}
+    for task in mod.Task.query.all():
+        task.status = 'completed'
+        task.completed_work = WORK
+        integration.queue_reply(task)
+    mod.db.session.commit()
+    task_id = mod.Task.query.filter_by(park=second_park).one().id
+    assert integration.reply_slots.acquire(blocking=False)
+    integration._run_reply(task_id, '164077')
+    primary.send_reply.assert_not_called()
+    assert str(secondary.send_reply.call_args.args[0]['From']) == second_address
+    assert integration.deliver_replies(primary, ADDRESS) == 1
+    assert str(primary.send_reply.call_args.args[0]['From']) == ADDRESS
+    assert {link.reply_state for link in integration.model.query.all()} == {'sent'}
+
+
+def test_additional_mailbox_failure_does_not_prevent_primary_import(app_ctx, monkeypatch):
+    integration = app_ctx.yandex_requests
+    monkeypatch.setenv('YANDEX_MAIL_ADDITIONAL_ENABLED', '1')
+    run = Mock(side_effect=[None, {'created': 1}, None, {'status': 'error', 'message': 'IMAP'}])
+    monkeypatch.setattr(integration, 'run', run)
+    monkeypatch.setattr(integration.summary_index, 'run', Mock())
+    result = integration.run_cycle(Mock())
+    assert result['status'] == 'error'
+    assert [call.kwargs for call in run.call_args_list] == [
+        {'replies_only': True}, {'import_only': True},
+        {'replies_only': True, 'additional': True}, {'import_only': True, 'additional': True},
+    ]
+
 def test_inbox_filters_boards_by_park_before_downloading(app_ctx, capsys):
     mod = app_ctx
     mod.db.session.add_all([
