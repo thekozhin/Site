@@ -14,6 +14,7 @@ os.environ.setdefault('TELEGRAM_BOT_TOKEN', 'test-dummy')
 os.environ.setdefault('SESSION_COOKIE_SECURE', '0')
 os.environ.setdefault('INCONTROL_ENABLED', '0')
 os.environ['YANDEX_MAIL_ENABLED'] = '0'
+os.environ['YANDEX_MAIL_ADDITIONAL_ENABLED'] = '0'
 
 
 @pytest.fixture
