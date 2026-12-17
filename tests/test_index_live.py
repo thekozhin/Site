@@ -265,6 +265,55 @@ def test_repair_plan_sync_retries_and_caches_only_success(app_ctx, monkeypatch, 
     assert mod.read_repair_plans(path, attempts[-1]) == {'Ясенево': 0, 'Теплый Стан': None}
 
 
+
+def test_repair_plan_refreshes_existing_day_when_park_is_added(index_client, monkeypatch, tmp_path):
+    mod, client, user_id = index_client
+    path = tmp_path / 'repair-plan.json'
+    monkeypatch.setitem(mod.application.config, 'REPAIR_PLAN_CACHE_PATH', path)
+    monkeypatch.setenv('KTG_PLAN_EMAIL', 'test@example.com')
+    monkeypatch.setenv('KTG_PLAN_PASSWORD', 'test-password')
+    day = incontrol_now().date()
+    old_plans = {'Красная Пахра': 10, 'Ясенево': 4, 'Коньково': 20, 'Теплый Стан': 12}
+    path.write_text(json.dumps({'date': day.isoformat(), 'plans': old_plans}), encoding='utf-8')
+    requests = []
+
+    def fetch(plan_day, email, password, stations):
+        requests.append(plan_day)
+        assert stations == {*old_plans, 'Нагатино'}
+        return {**old_plans, 'Нагатино': 7}
+
+    monkeypatch.setattr(mod, 'fetch_repair_plans', fetch)
+    assert mod.sync_repair_plan()
+    assert mod.sync_repair_plan()
+    assert requests == [day]
+    user = mod.db.session.get(mod.User, user_id)
+    user.allowed_parks = [*user.allowed_parks, 'Нагатино']
+    mod.db.session.add(mod.Task(board_number='160607', park='Нагатино', status='in_repair',
+                                description='Ремонт', tag='waiting'))
+    mod.db.session.commit()
+    with client.session_transaction() as sess:
+        sess['available_parks'] = [*sess['available_parks'], 'Нагатино']
+        sess['selected_park'] = 'Нагатино'
+    for html in (client.get('/').text, refresh(client).get_json()['counters_html']):
+        assert 'План <strong>7</strong>' in html
+        assert 'shift-plan-fact shift-plan-ok">1</strong>' in html
+
+
+@pytest.mark.parametrize('station_name', ['Нагатино', 'Нагатинская'])
+def test_repair_plan_accepts_nagatino_station_alias(monkeypatch, station_name):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    import repair_plan
+
+    day = incontrol_now().date()
+    session = Mock()
+    session.post.return_value.status_code = 200
+    session.get.return_value.json.return_value = {
+        'date': day.isoformat(), 'filials': [{'ploshadki': [{'name': station_name, 'planToday': 7}]}],
+    }
+    monkeypatch.setattr(repair_plan.requests, 'Session', lambda: nullcontext(session))
+    assert repair_plan.fetch_repair_plans(day, 'test@example.com', 'test-password', {'Нагатино'}) == {'Нагатино': 7}
+
 def test_contract_labels_show_digits_in_full_and_live_repair_rows(index_client):
     mod, client, _ = index_client
     contracts = [

@@ -35,6 +35,8 @@ def fetch_repair_plans(day, email, password, stations):
     for branch in data['filials']:
         for station in branch['ploshadki']:
             name = station['name']
+            if name == 'Нагатинская':
+                name = 'Нагатино'
             if name not in stations:
                 continue
             value = station['planToday']
@@ -44,7 +46,7 @@ def fetch_repair_plans(day, email, password, stations):
     return plans
 
 
-def read_repair_plans(path, day):
+def read_repair_plans(path, day, *, stations=None):
     """Вернуть сохранённый план только для текущей даты."""
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
@@ -57,16 +59,23 @@ def read_repair_plans(path, day):
         value is not None and (type(value) is not int or value < 0) for value in plans.values()
     ):
         return None
+    if stations is not None:
+        requested = data.get('stations', list(plans))
+        if not isinstance(requested, list) or not all(isinstance(name, str) for name in requested):
+            return None
+        if not set(stations).issubset(requested):
+            return None
     return plans
 
 
-def save_repair_plans(path, day, plans):
+def save_repair_plans(path, day, plans, *, stations=None):
     """Опубликовать результат атомарно для всех процессов приложения."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as snapshot:
         temporary_path = Path(snapshot.name)
         try:
-            json.dump({'date': day.isoformat(), 'plans': plans}, snapshot, ensure_ascii=False)
+            json.dump({'date': day.isoformat(), 'plans': plans, 'stations': sorted(stations if stations is not None else plans)},
+                      snapshot, ensure_ascii=False)
             snapshot.close()
             temporary_path.replace(path)
         finally:

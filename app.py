@@ -6339,15 +6339,16 @@ def checkpoints():
 def sync_repair_plan():
     day = datetime.now(tz).date()
     path = application.config['REPAIR_PLAN_CACHE_PATH']
-    if read_repair_plans(path, day) is not None:
+    stations = set(PARK_NAME.values())
+    if read_repair_plans(path, day, stations=stations) is not None:
         return True
 
     email, password = os.getenv('KTG_PLAN_EMAIL'), os.getenv('KTG_PLAN_PASSWORD')
     if not email or not password:
         return False
     try:
-        plans = fetch_repair_plans(day, email, password, set(PARK_NAME.values()))
-        save_repair_plans(path, day, plans)
+        plans = fetch_repair_plans(day, email, password, stations)
+        save_repair_plans(path, day, plans, stations=stations)
     except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as error:
         application.logger.warning('План ремонта на %s не получен (%s)', day, type(error).__name__)
         return False
