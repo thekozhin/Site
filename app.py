@@ -17,7 +17,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from docxtpl import DocxTemplate
 from flask import Flask, session, abort
 from flask import jsonify, send_file, make_response, current_app
-from flask_login import LoginManager, UserMixin, login_user, logout_user, current_user,login_required
+from flask_login import LoginManager, UserMixin, login_user, logout_user, current_user, login_required
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_wtf.csrf import CSRFProtect, generate_csrf
@@ -32,29 +32,21 @@ from flask import render_template, request, redirect, url_for, flash
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from incontrol import IncontrolIntegration, normalize_board as normalize_task_board, paused_closure_services
+from incontrol import IncontrolIntegration, paused_closure_services
 import openpyxl
 from openpyxl import Workbook
-from openpyxl.styles import Font, Alignment
 from sqlalchemy import JSON
 import click
-from flask import Flask, request, redirect
 from user_agents import parse
 import json
-from flask import jsonify
 from sqlalchemy import func
 import requests
 import calendar
-from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment
-from flask import send_file
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from sqlalchemy import case
 import holidays
 from typing import Optional
-import gspread
-from oauth2client.service_account import ServiceAccountCredentials
 from dotenv import load_dotenv
-from openpyxl.styles import Font, Alignment, Border, Side
 from zoneinfo import ZoneInfo
 from yandex_mail import MAIL_TASK_AUTHOR, MailError, YandexRequests
 from task_import_matching import active_repairs_for_board
@@ -110,16 +102,11 @@ current_year = datetime.now().year
 ru_holidays = holidays.RU(years=[current_year, current_year + 1])
 tz = pytz.timezone("Europe/Moscow")
 
-# ==================== НАСТРОЙКИ GOOGLE (взяты из 2 бота) ====================
-SPREADSHEET_ID = "1nY6R2z4E3vEM0KZ4isyIWi5xeu516ZaSpbRw7g8bHD0"
-DATA_SHEET_NAME = "Данные"
-MOSCOW_TZ = pytz.timezone('Europe/Moscow')
-
-# Укажите путь к вашему файлу ключей
-CREDENTIALS_FILE = os.path.join(os.path.dirname(__file__), "credentials.json")
-
 
 def is_workday_ru(check_date: Optional[date] = None) -> bool:
+    """Проверяет, приходится ли дата на будний день вне праздников РФ. По умолчанию берёт сегодня
+    по Москве.
+    """
     tz = pytz.timezone("Europe/Moscow")
     if check_date is None:
         check_date = datetime.now(tz).date()
@@ -156,6 +143,7 @@ class RequestLoadMetrics:
     ACTIVE_USER_TTL_SECONDS = 300
 
     def __init__(self):
+        """Создаёт счётчики процесса и блокировку для одновременных запросов из разных потоков."""
         self._lock = threading.Lock()
         self._window_id = int(_time.time() // self.WINDOW_SECONDS)
         self._reset_window()
@@ -163,6 +151,7 @@ class RequestLoadMetrics:
         self._recent_users = {}
 
     def _reset_window(self):
+        """Обнуляет статистику окна, сохраняя сведения о текущих запросах и недавних пользователях."""
         self._request_count = 0
         self._errors_5xx = 0
         self._latencies_ms = []
@@ -170,6 +159,7 @@ class RequestLoadMetrics:
         self._peak_active_requests = 0
 
     def _advance_window(self, now_wall):
+        """При смене окна записывает в журнал статистику завершённых запросов и начинает новый отсчёт."""
         window_id = int(now_wall // self.WINDOW_SECONDS)
         if window_id == self._window_id:
             return
@@ -199,6 +189,7 @@ class RequestLoadMetrics:
         self._reset_window()
 
     def begin_request(self, user_id=None):
+        """Учитывает активный запрос и возвращает отметку монотонных часов для finish_request."""
         now_wall = _time.time()
         now_mono = _time.monotonic()
         with self._lock:
@@ -218,6 +209,9 @@ class RequestLoadMetrics:
         return now_mono
 
     def finish_request(self, started_at, status_code):
+        """Снимает запрос с учёта активных и добавляет в статистику длительность в миллисекундах и
+        ошибки 5xx.
+        """
         now_mono = _time.monotonic()
         duration_ms = max(0.0, (now_mono - started_at) * 1000)
         now_wall = _time.time()
@@ -237,6 +231,7 @@ request_load_metrics = RequestLoadMetrics()
 
 @application.before_request
 def begin_http_load_measurement():
+    """Запускает измерение до обработки запроса и сохраняет время старта в окружении WSGI."""
     slow_requests.start()
     user_id = current_user.get_id() if current_user.is_authenticated else None
     request.environ['http_load_started_at'] = request_load_metrics.begin_request(user_id)
@@ -244,6 +239,7 @@ def begin_http_load_measurement():
 
 @application.after_request
 def finish_http_load_measurement(response):
+    """Завершает измерение нагрузки, если есть отметка старта, и возвращает исходный ответ Flask."""
     slow_requests.finish(application.logger, response.status_code)
     started_at = request.environ.get('http_load_started_at')
     if started_at is not None:
@@ -254,19 +250,6 @@ def finish_http_load_measurement(response):
 
 # Список админов
 allowed_usernames = ['admin', 'plotnikovmi', 'orlovsv','korolevbs','bezzemelnayaay','morozovva','kossakovskyiis','dolgopolovay']
-
-# Пример списка праздничных дней (день, месяц)
-HOLIDAYS = {
-    (1, 1),  # 1 января - Новый год
-    (7, 1),  # 7 января - Рождество
-    (23, 2),  # 23 февраля - День защитника Отечества
-    (8, 3),  # 8 марта - Международный женский день
-    (1, 5),  # 1 мая - Праздник Весны и Труда
-    (9, 5),  # 9 мая - День Победы
-    (13, 6),  # 12 июня - День России
-    (4, 11),  # 4 ноября - День народного единства
-    (31, 12),
-}
 
 # Настройка подключения к базе данных.
 # Если задан DATABASE_URL (например, локальный SQLite для тестов) - используем его.
@@ -331,10 +314,12 @@ TAG_CHOICES = {
 TO_TASK_NOTICE = 'Заявка предназначена для ТО. Тип ТО изменить нельзя, можно добавить только дополнительные работы.'
 
 def is_to_schedule_task(task):
+    """Распознаёт заявку на ТО по связи с графиком или исходной категории ремонта."""
     return bool(task and (task.id_to or task.repair_classification_tag == 'to'))
 
 
 def get_to_base_description(task):
+    """Берёт тип ТО из графика. Если запись недоступна, использует первую строку описания заявки."""
     if task and task.id_to:
         schedule_id = str(task.id_to)
         if schedule_id.isdigit():
@@ -347,6 +332,7 @@ def get_to_base_description(task):
 
 
 def get_to_additional_description(task):
+    """Возвращает примечания после первой строки с типом ТО или пустую строку."""
     if not task or not task.description:
         return ''
 
@@ -358,6 +344,7 @@ def get_to_additional_description(task):
 
 
 def build_to_description(base_description, additional_description=''):
+    """Объединяет тип ТО и непустое примечание, разделяя их переводом строки."""
     base_description = (base_description or '').strip()
     additional_description = (additional_description or '').strip()
     if additional_description:
@@ -405,25 +392,6 @@ EVACUATION_ADDRESSES = {
     "Нагатино": "г. Москва, Нагатинская улица, 4Ас2",
 }
 
-# Словарь для парков и их Telegram чатов
-TELEGRAM_CHAT_IDS = {
-    "1 парк": "-4523690725",   # id группы для 1 парка   -1003758695034 (ГотовностьСетранс) -4523690725 (Оригинал)
-    "14 парк": "-1001956330583",  # id группы для 14 парка  -1003758695034 (ГотовностьСетранс) -1001956330583 (Оригинал)
-    "Красная Пахра": "-1002959088759",
-    "18 парк": "-1002729382444"
-}
-# чаты для отчетов на 14 и 17
-TELEGRAM_14_17 = {
-    # "1 парк": "",  # id группы для 1 парка -4856433871 -1002260405574
-    # "14 парк": "-1001777584645",  # id группы для 14 парка-4856433871 -1001777584645
-    # "Красная Пахра": "-4856433871",
-    # "18 парк": "-4856433871"
-}
-TELEGRAM_READY = {
-   # "1 парк": "",  # готовность для 1 парка -4856433871
-  #  "14 парк": "",  # готовность для 14 парка -4856433871
-}
-
 ELCAR1440_CONTRACTS = (
     'МГТ234953-23',
     'МГТ0019-25',
@@ -457,44 +425,6 @@ TELEGRAM_19 = {
 }
 
 
-def get_user(username):
-    return User.query.filter_by(username=username).first()
-
-
-def save_to_google_sheets(park_name, bus_count, ebus_count, total_count):
-    """Функция записи данных в таблицу (логика 2-го бота)"""
-    try:
-        scope = ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"]
-        creds = ServiceAccountCredentials.from_json_keyfile_name(CREDENTIALS_FILE, scope)
-        client = gspread.authorize(creds)
-        spreadsheet = client.open_by_key(SPREADSHEET_ID)
-        sheet = spreadsheet.worksheet(DATA_SHEET_NAME)
-
-        # Форматируем дату как во 2-м боте
-        moscow_now = datetime.now(MOSCOW_TZ)
-        date_str = moscow_now.strftime("%d.%m.%Y %H:%M")
-
-        # Создаем строку из 22 элементов (A-V)
-        new_row = [""] * 22
-        new_row[0] = date_str  # Колонка A: Дата
-        new_row[16] = bus_count  # Колонка Q: Автобусы
-        new_row[17] = ebus_count  # Колонка R: Электробусы
-        new_row[18] = total_count  # Колонка S: Общий ремонт
-        new_row[21] = f"СТО {park_name}"  # Колонка V: Источник
-
-        # Поиск первой свободной строки
-        all_dates = sheet.col_values(1)
-        next_row = len(all_dates) + 1
-        target_range = f"A{next_row}:V{next_row}"
-
-        sheet.update(target_range, [new_row], value_input_option='USER_ENTERED')
-        return True
-    except Exception as e:
-        # Используем логгер вашего приложения
-        application.logger.error(f"❌ Ошибка Google Sheets: {e}")
-        return False
-
-
 def verify_and_upgrade_password(user, plain_password):
     """
     Проверяет пароль и прозрачно мигрирует его на хэш.
@@ -524,6 +454,7 @@ def verify_and_upgrade_password(user, plain_password):
 @application.route('/login', methods=['GET', 'POST'])
 @limiter.limit("5 per minute", methods=["POST"])
 def login():
+    """Проверяет учётные данные и при входе выбирает доступный парк с учётом настроек пользователя."""
     if current_user.is_authenticated:
         return redirect(url_for('index'))
 
@@ -571,6 +502,7 @@ class KtgHistory(db.Model):
     )
 
     def __repr__(self):
+        """Показывает парк, время замера и значение КТГ при отладке."""
         return f'<KtgHistory {self.park} {self.recorded_at} KTG={self.ktg_park}>'    
 
 class Applications(db.Model):  # отработка заказ-нарядов
@@ -594,6 +526,7 @@ class TOSchedule(db.Model):
     park = db.Column(db.String(50), nullable=True)  # Парк, для фильтрации
 
     def __repr__(self):
+        """Показывает дату, борт и тип планового ТО при отладке."""
         return f"<TOSchedule {self.date} {self.bort} {self.to_type}>"
 
 
@@ -610,6 +543,7 @@ class User(UserMixin, db.Model):
 
 @login_manager.user_loader
 def load_user(user_id):
+    """Загружает пользователя по идентификатору из сессии Flask-Login."""
     return User.query.get(int(user_id))
 
 
@@ -620,6 +554,7 @@ PUBLIC_ENDPOINTS = {'login', 'static', 'health', 'csrf_token_refresh'}
 
 @application.before_request
 def require_login_globally():
+    """Требует входа для защищённых маршрутов, пропуская публичные и неизвестные адреса."""
     # Не мешаем отдаче 404 по несуществующим путям
     if request.endpoint is None:
         return None
@@ -632,6 +567,7 @@ def require_login_globally():
 
 @application.route('/logout')
 def logout():
+    """Удаляет паузы закрытия заявок из сессии и завершает сеанс пользователя."""
     session.pop('closure_pauses', None)
     logout_user()
     return redirect(url_for('index'))
@@ -640,8 +576,7 @@ def logout():
 @application.route('/health')
 @csrf.exempt
 def health():
-    # Проверка живости: приложение отвечает и видит базу данных.
-    # Используется скриптом деплоя и внешним мониторингом.
+    """Проверяет соединение с БД через SELECT 1 и возвращает HTTP 500 при ошибке."""
     try:
         db.session.execute(text('SELECT 1'))
         return jsonify(status='ok'), 200
@@ -662,6 +597,7 @@ class Elcar1440(db.Model):
     tag = db.Column(db.String(20), default='in_work')
 
     def __repr__(self):
+        """Показывает борт и контракт записи Elcar1440 при отладке."""
         return f"<Elcar1440 {self.board} {self.contract}>"
 
 
@@ -701,6 +637,7 @@ class Task(db.Model):
 
     @property
     def repair_classification_tag(self):
+        """Для готовой заявки восстанавливает категорию из отметки о ремонте, если она сохранена."""
         if self.tag == 'success' and self.repair_note and self.repair_note.ready:
             return self.repair_note.source_tag or self.tag
         return self.tag
@@ -719,6 +656,11 @@ class TaskRepairNote(db.Model):
 
 
 def get_active_task_for_board(board_number, *, lock=False):
+    """Находит последнюю открытую заявку по борту или возвращает None.
+
+    При lock=True запрашивает блокировку строки до конца транзакции.
+    Обычный поиск учитывает пробелы и числовые номера с суффиксом .0.
+    """
     board = normalize_task_board(board_number)
     if not board:
         return None
@@ -745,6 +687,9 @@ def get_active_task_for_board(board_number, *, lock=False):
 
 
 def parse_datetime_value(value):
+    """Разбирает дату и время из формы или отчёта. Передаёт datetime без изменений, при ошибке
+    возвращает None.
+    """
     if not value:
         return None
     if isinstance(value, datetime):
@@ -766,6 +711,7 @@ def parse_datetime_value(value):
 
 
 def as_moscow_datetime(value):
+    """Считает время без часового пояса московским, а время с поясом переводит в московское."""
     dt_value = parse_datetime_value(value)
     if dt_value is None:
         return None
@@ -775,6 +721,7 @@ def as_moscow_datetime(value):
 
 
 def format_datetime(value, date_format='%d.%m.%y %H:%M'):
+    """Форматирует распознанную дату для вывода. Пустое или неверное значение заменяет пустой строкой."""
     dt_value = parse_datetime_value(value)
     if dt_value is None:
         return ''
@@ -801,6 +748,7 @@ MONTH_NAMES = {
 
 
 def get_russian_date():
+    """Возвращает сегодняшнюю дату по Москве с русским названием месяца для отчёта."""
     now = datetime.now(pytz.timezone('Europe/Moscow'))
     day = now.day
     month = MONTH_NAMES[now.month]
@@ -851,6 +799,7 @@ class History(db.Model):
     daily_mileage = db.Column(db.Integer, nullable=True)
 
     def __repr__(self):
+        """Показывает борт, пробег и дату записи истории при отладке."""
         return f"<History {self.bort} {self.mileage} {self.record_date}>"
 
 
@@ -874,6 +823,7 @@ class FleetSize(db.Model):
 
     @property
     def zones(self):
+        """Разбирает сохранённые зоны в список строк. При ошибке разбора возвращает пустой список."""
         try:
             # Удаляем лишние пробелы и кавычки, преобразуем в список
             zones = json.loads(self.zone.replace("'", '"'))
@@ -892,13 +842,14 @@ class Date(db.Model):
 
 
 def delit_data():
+    """Обнуляет отчётные счётчики, сохраняя значения сезонного обслуживания обоих типов транспорта."""
     with application.app_context():
         try:
             Date.query.filter(
                 ~Date.location.in_(["СО Автобусы", "СО Электробусы"])
             ).update({"count": 0}, synchronize_session=False)
             db.session.commit()
-        except Exception as e:
+        except Exception:
             db.session.rollback()
 
 
@@ -957,17 +908,18 @@ class Ktg_na_19(db.Model):
 
 @application.template_filter('nonone')
 def nonone_filter(value, default=''):
+    """Заменяет в шаблоне только None, сохраняя ноль и другие ложные значения."""
     return value if value is not None else default
 
 
 # --------ЭЛЕКТРОБУСЫ---------------------
 @application.route('/electrobuses')
 def electrobuses():
+    """Показывает отсортированный список электробусов с фильтром парка из URL или сессии."""
     if not current_user.is_authenticated:
         return redirect(url_for('login'))
 
     selected_park = session.get('selected_park')
-    available_parks = session.get('available_parks', [])
 
     # Парк из фильтра в URL (?park=...)
     park_filter = 'Нагатино' if selected_park == 'Нагатино' else request.args.get('park')
@@ -1160,6 +1112,7 @@ def upload_elbuses():
 
 @application.route('/add_elcar', methods=['GET', 'POST'])
 def add_elcar():
+    """Показывает форму электробуса и проверяет уникальность борта и VIN перед добавлением."""
     if request.method == 'POST':
         bort = request.form['bort']
         vin = request.form['vin']
@@ -1188,6 +1141,7 @@ def add_elcar():
 
 @application.context_processor
 def vehicle_sync_menu():
+    """Передаёт в меню парки, для которых пользователю доступна синхронизация транспорта."""
     if not current_user.is_authenticated or current_user.username not in allowed_usernames:
         return {}
     parks = set(PARK_BY_SITE.values())
@@ -1199,6 +1153,10 @@ def vehicle_sync_menu():
 @application.post('/vehicles/sync-excel')
 @login_required
 def sync_vehicles_excel():
+    """Сверяет транспорт по VIN с данными XLSX для одного или всех разрешённых парков.
+
+    Проверяет доступ до чтения файла и блокирует найденные записи на время обновления.
+    """
     from zipfile import BadZipFile
     from xml.etree.ElementTree import ParseError
 
@@ -1267,6 +1225,7 @@ def sync_vehicles_excel():
 
 
 def _preserve_completed_vehicle_history(vehicle, new_board, new_park):
+    """Заполняет VIN в завершённых заявках до смены борта или парка, сохраняя архивные реквизиты."""
     if not vehicle.bort or not vehicle.location:
         return
     if vehicle.bort == new_board and vehicle.location == new_park:
@@ -1285,6 +1244,7 @@ def _preserve_completed_vehicle_history(vehicle, new_board, new_park):
 
 @application.route('/edit_elcar/<int:elcar_id>', methods=['GET', 'POST'])
 def edit_elcar(elcar_id):
+    """Обновляет карточку электробуса и переносит новый бортовой номер в открытые заявки."""
     elcar = Elcar.query.get_or_404(elcar_id)
 
     if request.method == 'POST':
@@ -1321,6 +1281,7 @@ def edit_elcar(elcar_id):
 
 @application.route('/delete_elcar/<int:elcar_id>')
 def delete_elcar(elcar_id):
+    """Удаляет электробус по идентификатору записи и возвращает пользователя к списку."""
     elcar = Elcar.query.get_or_404(elcar_id)
     db.session.delete(elcar)
     db.session.commit()
@@ -1330,11 +1291,11 @@ def delete_elcar(elcar_id):
 # ------------------------------------------------------------------------------------------------
 @application.route('/buses')
 def buses():
+    """Показывает отсортированный список автобусов с фильтром парка из URL или сессии."""
     if not current_user.is_authenticated:
         return redirect(url_for('login'))
 
     selected_park = session.get('selected_park')
-    available_parks = session.get('available_parks', [])
 
     # Парк из фильтра в URL (?park=...)
     park_filter = 'Нагатино' if selected_park == 'Нагатино' else request.args.get('park', 'all')
@@ -1382,6 +1343,7 @@ def buses():
 
 @application.route('/add_car', methods=['GET', 'POST'])
 def add_car():
+    """Показывает форму автобуса и проверяет уникальность борта и VIN перед добавлением."""
     if request.method == 'POST':
         bort = request.form['bort']
         vin = request.form['vin']
@@ -1410,6 +1372,7 @@ def add_car():
 
 @application.route('/edit_car/<int:car_id>', methods=['GET', 'POST'])
 def edit_car(car_id):
+    """Сохраняет изменения карточки автобуса и обновляет номер борта в открытых заявках."""
     car = Car.query.get_or_404(car_id)
 
     if request.method == 'POST':
@@ -1445,6 +1408,7 @@ def edit_car(car_id):
 
 @application.route('/delete_car/<int:car_id>')
 def delete_car(car_id):
+    """Удаляет автобус по идентификатору записи и возвращает пользователя к списку."""
     car = Car.query.get_or_404(car_id)
     db.session.delete(car)
     db.session.commit()
@@ -1454,6 +1418,7 @@ def delete_car(car_id):
 # ---------------ЗАДАЧИ------------------------------------------
 @application.route('/edit_description/<int:task_id>', methods=['GET', 'POST'])
 def edit_description(task_id):
+    """Открывает форму описания заявки и сохраняет введённые изменения."""
     task = Task.query.get_or_404(task_id)
     is_to_task = is_to_schedule_task(task)
 
@@ -1480,6 +1445,7 @@ def edit_description(task_id):
 @application.route('/update_tag/<int:task_id>', methods=['POST'])
 @csrf.exempt
 def update_tag(task_id):
+    """Меняет метку ремонта в заявке и связанных записях Elcar1440, сохраняя сортировку списка."""
     task = Task.query.get_or_404(task_id)
     new_tag = request.form.get('tag')
     ozch_details = request.form.get('ozch_details', '').strip()
@@ -1526,8 +1492,7 @@ def update_tag(task_id):
 
 @application.route('/csrf-token')
 def csrf_token_refresh():
-    # Доступен также форме входа. Обновляется подпись токена своей сессии,
-    # права пользователя и срок проверки CSRF не меняются.
+    """Выдаёт свежую подпись CSRF для текущей сессии и запрещает кэширование ответа."""
     response = jsonify(csrf_token=generate_csrf())
     response.headers['Cache-Control'] = 'no-store, private'
     response.vary.add('Cookie')
@@ -1537,12 +1502,14 @@ def csrf_token_refresh():
 @application.route('/index/csrf-token')
 @login_required
 def index_csrf_token():
+    """Возвращает токен CSRF для главной страницы с заголовком Cache-Control no-store."""
     response = csrf_token_refresh()
     response.headers['Cache-Control'] = 'no-store'
     return response
 
 
 def repair_shift_bounds(now):
+    """Возвращает начало и конец смены с 08:00 до 08:00. До восьми утра смена началась вчера."""
     start = now.replace(hour=8, minute=0, second=0, microsecond=0)
     if now < start:
         start -= timedelta(days=1)
@@ -1552,6 +1519,7 @@ def repair_shift_bounds(now):
 @application.get('/index/repair-work-top')
 @login_required
 def index_repair_work_top():
+    """Возвращает сводку ремонтных работ для доступного парка сотрудника «Сетранс»."""
     if current_user.company != 'Сетранс':
         abort(403)
     available_parks = session.get('available_parks', [])
@@ -1581,6 +1549,10 @@ def index_repair_work_top():
 @application.route('/index')
 @application.route('/')
 def index():
+    """Формирует главную страницу с заявками в ремонте и показателями текущей смены.
+
+    Сохраняет сортировку в сессии и использует кэш Incontrol для сведений о заявках заказчика.
+    """
     is_refresh = request.headers.get('X-Index-Refresh') == '1'
     if is_refresh and current_user.is_authenticated and current_user.company != 'Сетранс':
         return jsonify(error='Доступ запрещён'), 403
@@ -1608,6 +1580,7 @@ def index():
 
     # 4. Базовый фильтр по парку (универсальный)
     def apply_park_filter(q):
+        """Ограничивает выборку выбранным парком, списком доступных парков или записями без парка."""
         if selected_park:
             return q.filter(Task.park == selected_park)
         if available_parks:
@@ -1874,6 +1847,7 @@ def index():
 
 @application.route('/about')
 def about():
+    """Показывает архив завершённых заявок с поиском, фильтрами по датам и разбивкой на страницы."""
     if not current_user.is_authenticated:
         return redirect(url_for('login'))
 
@@ -2011,6 +1985,9 @@ def about():
 @application.post('/about/<int:task_id>/return-to-repair')
 @login_required
 def return_completed_task(task_id):
+    """Возвращает завершённую заявку в ремонт после проверки прав и отсутствия активной заявки в
+    парке.
+    """
     if current_user.username not in allowed_usernames or current_user.company != 'Сетранс':
         abort(403)
 
@@ -2055,6 +2032,7 @@ def return_completed_task(task_id):
 
 @application.route('/add_task', methods=['POST'])
 def add_task():
+    """Принимает данные новой заявки и проверяет нормализованный номер борта на открытые ремонты."""
     if not current_user.is_authenticated:
         return redirect(url_for('login'))
 
@@ -2250,6 +2228,7 @@ def add_task():
 
 @application.route('/edit_task_order/<int:task_id>', methods=['GET', 'POST'])
 def edit_task_order(task_id):
+    """Редактирует время поступления заявки и начала работ с учётом московского часового пояса."""
     if not current_user.is_authenticated:
         flash('Требуется авторизация', 'error')
         return redirect(url_for('login'))
@@ -2293,12 +2272,14 @@ def edit_task_order(task_id):
 
 @application.context_processor
 def inject_pytz():
+    """Предоставляет шаблонам Jinja функции pytz для работы с часовыми поясами."""
     return {'pytz': pytz, 'format_datetime': format_datetime}
 
 
 @application.route('/check_board', methods=['POST'])
 @login_required
 def check_board():
+    """Проверяет борт из JSON на открытый ремонт. Описание выдаёт только для доступного парка."""
     data = request.get_json(silent=True)
     value = data.get('board_number') if isinstance(data, dict) else None
     board_number = normalize_task_board(value) if isinstance(value, str) else None
@@ -2314,13 +2295,16 @@ def check_board():
 
 @application.route('/complete_task/<int:task_id>', methods=['GET', 'POST'])
 def complete_task(task_id):
+    """Обрабатывает завершение ремонта и решение о печати заявки.
+
+    При повторном запросе без решения о печати возвращает ответ о закрытой заявке.
+    """
     task = completion_checks._task_for_user(
         task_id, lock=request.method == 'POST' and 'print_decision' not in request.form
     )
     if task.status != 'in_repair' and 'print_decision' not in request.form:
         return incontrol_integration.rejections.closed_response()
     tz = pytz.timezone('Europe/Moscow')
-    selected_park = session.get('selected_park')
 
     # Ищем машину
     vehicle = Car.query.filter_by(bort=task.board_number).first()
@@ -2594,10 +2578,10 @@ def complete_task(task_id):
 # ----------------комментрарии-----------------------------------------
 @application.route('/get_comment/<int:task_id>', methods=['GET'])
 def get_comment(task_id):
+    """Возвращает комментарий заявки в JSON. Для отсутствующей заявки отвечает HTTP 404."""
     if not current_user.is_authenticated:
         return jsonify({'error': 'Unauthorized'}), 401
 
-    # Оптимизация: берем только нужные поля и проверяем доступ к парку
     task_data = db.session.query(Task.comment, Task.park).filter(Task.id == task_id).first()
 
     if not task_data:
@@ -2608,6 +2592,7 @@ def get_comment(task_id):
 
 @application.route('/add_comment/<int:task_id>', methods=['POST'])
 def add_comment(task_id):
+    """Заменяет комментарий заявки текстом из формы, удаляя пробелы по краям."""
     if not current_user.is_authenticated:
         return jsonify({'error': 'Unauthorized'}), 401
 
@@ -2636,6 +2621,7 @@ def add_comment(task_id):
 
 @application.route('/reports')
 def reports():
+    """Собирает данные выбранного парка для страницы отчётов."""
     tz = pytz.timezone("Europe/Moscow")
     now_dt = datetime.now(tz)
     selected_park = (session.get('selected_park') or '').strip().replace('_', ' ')
@@ -2713,6 +2699,7 @@ def reports():
 
 @application.route('/update_fleet', methods=['POST'])
 def update_fleet():
+    """Обновляет численность парка по списку идентификаторов и значений из JSON."""
     data = request.get_json()
     for item in data:
         fleet = FleetSize.query.get(item['id'])  # обновляем по id
@@ -2724,6 +2711,7 @@ def update_fleet():
 
 @application.route('/update_date', methods=['POST'])
 def update_date():
+    """Сохраняет отчётные показатели из JSON и откатывает транзакцию при ошибке."""
     try:
         data = request.get_json()
         updated_count = 0
@@ -2758,91 +2746,12 @@ def update_date():
         return jsonify({'status': 'error'}), 500
 
 
-
-def print_elcar1440_minutes_today(selected_park):
-    TARGET_CONTRACTS = {'МГТ234953-23', 'МГТ0019-25'}
-
-    tz = pytz.timezone('Europe/Moscow')
-    now = datetime.now(tz)
-
-    start_of_day = tz.localize(
-        datetime.combine(now.date(), time.min)
-    )
-
-    # --- Elcar1440 ---
-    records = Elcar1440.query.filter(
-        Elcar1440.park == selected_park,
-        Elcar1440.contract.in_(TARGET_CONTRACTS)
-    ).all()
-
-    contract_minutes = {}
-    contract_boards = {}
-
-    for rec in records:
-        created_at = rec.created_at
-        if created_at.tzinfo is None:
-            created_at = tz.localize(created_at)
-
-        start_time = created_at if created_at > start_of_day else start_of_day
-        minutes = int((now - start_time).total_seconds() // 60)
-
-        if rec.contract not in contract_minutes:
-            contract_minutes[rec.contract] = 0
-            contract_boards[rec.contract] = set()
-
-        contract_minutes[rec.contract] += minutes
-        contract_boards[rec.contract].add(rec.board)
-
-    # --- FleetSize ТОЛЬКО по нужным контрактам ---
-    fleet_rows = FleetSize.query.filter(
-        FleetSize.location.in_(TARGET_CONTRACTS),
-        FleetSize.zone.contains(selected_park)
-    ).all()
-
-    for fleet in fleet_rows:
-        contract = fleet.location
-        total_cars = fleet.count
-
-        elcar_cars = len(contract_boards.get(contract, []))
-        elcar_minutes = contract_minutes.get(contract, 0)
-
-        max_minutes = 1440 * elcar_cars
-        elcar_coef_sum = (
-            elcar_minutes / max_minutes
-            if max_minutes > 0 else 0
-        )
-
-        ok_cars = total_cars - elcar_cars
-        ok_coef_sum = ok_cars * 1
-
-        total_coef_sum = ok_coef_sum + elcar_coef_sum
-        ktg_percent = round((total_coef_sum / total_cars) * 100, 2) if total_cars > 0 else 0
-
-        print(
-            f"[КТГ] Парк: {selected_park} | "
-            f"Контракт: {contract} | "
-            f"Всего ТС: {total_cars} | "
-            f"В Elcar1440: {elcar_cars} | "
-            f"КТГ: {ktg_percent}%"
-        )
-
-
-
-
-
-
-
-
-
-
-
-
 @application.route('/itr_7')
 def itr_7():
+    """Формирует утренний отчёт ИТР по автобусам и электробусам выбранного парка."""
     selected_park = session.get('selected_park')
     current_date = get_russian_date()
     location_map = PARK_TO_LOCATION.get(selected_park, {})
-    park_name = PARK_NAME.get(selected_park, {})
     bus_location = location_map.get("bus")
     elbus_location = location_map.get("elbus")
 
@@ -2992,6 +2901,7 @@ def itr_7():
 
 @application.route('/itr_19')
 def itr_19():
+    """Формирует вечерний отчёт ИТР по выбранному парку на 19:00."""
     try:
         if not current_user.is_authenticated:
             return redirect(url_for('login'))
@@ -3073,6 +2983,7 @@ def itr_19():
 
 
 def save_7():
+    """Сохраняет утренний срез заявок по бортам и контрактам на 07:00 по Москве."""
     with application.app_context():
         today = datetime.now(tz).date()
 
@@ -3132,6 +3043,7 @@ def save_7():
 
 
 def save_830():
+    """Сохраняет срез на 08:30 в рабочие дни. В выходные и праздники возвращает статус skipped."""
     with application.app_context():
         today = datetime.now(tz).date()
         # Рабочий день
@@ -3188,6 +3100,9 @@ def save_830():
 
 
 def save_830_custom(contracts_filter=None):
+    """Сохраняет утренний срез для выбранных контрактов в нерабочие дни, пропуская будни без
+    праздников.
+    """
     with application.app_context():
         today = datetime.now(tz).date()
 
@@ -3258,6 +3173,7 @@ def save_830_custom(contracts_filter=None):
 
 
 def save_17():
+    """Сохраняет срез заявок на 17:00 за текущую московскую дату."""
     with application.app_context():
         today = datetime.now(tz).date()
 
@@ -3318,6 +3234,7 @@ def save_17():
 
 
 def save_19():
+    """Сохраняет вечерний срез заявок на 19:00 за текущую московскую дату."""
     with application.app_context():
         today = datetime.now(tz).date()
 
@@ -3379,7 +3296,7 @@ def save_19():
 
 @application.template_global()
 def get_integration_sync_times():
-    """Показать время последнего успешного фонового обхода по Москве."""
+    """Возвращает московское время последнего успеха по сервисам или пустой словарь при ошибке БД."""
     try:
         with db.engine.connect() as connection:
             rows = connection.execute(IntegrationSyncStatus.__table__.select())
@@ -3391,6 +3308,7 @@ def get_integration_sync_times():
 @application.route('/integration-sync-times')
 @login_required
 def integration_sync_times():
+    """Отдаёт время последних успешных синхронизаций в JSON без кэширования."""
     response = jsonify(get_integration_sync_times())
     response.headers['Cache-Control'] = 'no-store'
     return response
@@ -3415,6 +3333,11 @@ def record_integration_sync(job_name, result):
 
 
 def run_locked_sync_job(job_name, job_func, lock_scope):
+    """Запускает синхронизацию под именованной блокировкой MySQL для lock_scope.
+
+    Удерживает отдельное соединение до освобождения блокировки, даже если
+    обработчик завершает транзакции через сессию SQLAlchemy.
+    """
     with application.app_context():
         # GET_LOCK принадлежит физическому соединению, а не транзакции.
         # Не брать его через db.session: remove()/commit() возвращают её
@@ -3460,6 +3383,11 @@ def run_locked_sync_job(job_name, job_func, lock_scope):
 
 
 def run_scheduler_job_once(job_name, job_func, *args, **kwargs):
+    """Пытается запустить задание без ожидания именованной блокировки MySQL.
+
+    Возвращает результат обработчика, статус skipped при занятой блокировке
+    или error при исключении в обработчике.
+    """
     lock_name = f"site_scheduler:{job_name}"
 
     with application.app_context():
@@ -3475,7 +3403,7 @@ def run_scheduler_job_once(job_name, job_func, *args, **kwargs):
 
         try:
             result = job_func(*args, **kwargs)
-            application.logger.info(f"_____________________")
+            application.logger.info("_____________________")
             return result
         except Exception as e:
             application.logger.exception(f"{job_name}: failed")
@@ -3495,18 +3423,22 @@ def run_scheduler_job_once(job_name, job_func, *args, **kwargs):
 
 
 def scheduled_save_7():
+    """Запускает срез на 07:00 с защитой от одновременного запуска в других процессах."""
     return run_scheduler_job_once("save_7", save_7)
 
 
 def scheduled_save_830():
+    """Запускает отчёт рабочего дня на 08:30 под блокировкой планировщика."""
     return run_scheduler_job_once("save_830", save_830)
 
 
 def scheduled_save_830_contracts_8():
+    """Запускает отчёт выходного дня для группы контрактов на 08:00."""
     return run_scheduler_job_once("save_830_contracts_8", save_830_custom, ["216644", "222150"])
 
 
 def scheduled_save_830_contracts_10():
+    """Запускает отчёт выходного дня для группы контрактов на 10:00."""
     return run_scheduler_job_once(
         "save_830_contracts_10",
         save_830_custom,
@@ -3515,24 +3447,32 @@ def scheduled_save_830_contracts_10():
 
 
 def scheduled_save_17():
+    """Запускает срез на 17:00 под блокировкой планировщика."""
     return run_scheduler_job_once("save_17", save_17)
 
 
 def scheduled_save_19():
+    """Запускает срез на 19:00 под блокировкой планировщика."""
     return run_scheduler_job_once("save_19", save_19)
 
 
 def has_report_rows(report_model, report_date):
+    """Проверяет, есть ли хотя бы одна строка отчёта за указанную дату."""
     return db.session.query(report_model.id).filter(
         db.func.date(report_model.date) == report_date
     ).first() is not None
 
 
 def time_in_window(now_time, start_hour, start_minute, end_hour, end_minute):
+    """Проверяет попадание времени в интервал одного дня, включая обе границы."""
     return time(start_hour, start_minute) <= now_time <= time(end_hour, end_minute)
 
 
 def run_startup_report_catchups():
+    """При старте запускает отчёты в допустимых временных окнах по Москве.
+
+    Для среза на 08:30 проверяет рабочий день, для 19:00 — отсутствие строк за сегодня.
+    """
     with application.app_context():
         now = datetime.now(tz)
         today = now.date()
@@ -3554,11 +3494,13 @@ def run_startup_report_catchups():
 
 @application.route('/print_list')
 def print_list():
+    """Открывает страницу выбора заявок для печати."""
     return render_template('print_list.html')
 
 
 @application.route('/print_task/<int:task_id>', methods=['GET', 'POST'])
 def print_task(task_id):
+    """Готовит документ по заявке для печати с данными транспорта и парка."""
     try:
         if request.method != 'POST':
             return redirect(url_for('index'))
@@ -3656,6 +3598,7 @@ def print_task(task_id):
 
 @application.route('/print_completed_task/<int:task_id>', methods=['GET'])
 def print_completed_task(task_id):
+    """Формирует файл для повторной печати завершённой заявки с реквизитами её парка."""
     if not current_user.is_authenticated:
         return redirect(url_for('login'))
 
@@ -3747,6 +3690,7 @@ def print_completed_task(task_id):
 
 @application.route('/eto', methods=['GET', 'POST'])
 def eto():
+    """Показывает автобусы выбранного парка для учёта пробега и ежедневного обслуживания."""
     selected_park = session.get('selected_park')
     if not selected_park:
         flash('Пожалуйста, выберите парк в шапке.', 'warning')
@@ -3798,6 +3742,7 @@ def eto():
 
 # -----------для сохранения пробега автоматом---------------------
 def copy_mileage():
+    """Копирует пробег автобусов 14-го парка во вчерашний и возвращает признак успеха и сообщение."""
     try:
         cars = Car.query.filter_by(location="14 парк").all()
         for car in cars:
@@ -3810,6 +3755,7 @@ def copy_mileage():
 
 
 def scheduled_copy_mileage():
+    """Выполняет копирование пробегов в контексте Flask и записывает результат в журнал."""
     with application.app_context():
         success, message = copy_mileage()
         if success:
@@ -3823,6 +3769,7 @@ def scheduled_copy_mileage():
 
 @application.route('/update_mileage', methods=['POST'])
 def update_mileage():
+    """Сохраняет пробег автобуса по car_id из JSON. Если автобус отсутствует, отвечает HTTP 404."""
     try:
         data = request.get_json()
         car_id = int(data.get('car_id'))
@@ -3843,6 +3790,7 @@ def update_mileage():
 
 @application.route('/eto/export_xlsx')
 def eto_export_xlsx():
+    """Выгружает данные ежедневного обслуживания и пробегов в файл XLSX."""
     park = session.get('selected_park') or "14 парк"
     cars = Car.query.filter_by(location=park).order_by(Car.bort).all()
     today = date.today()
@@ -3892,6 +3840,7 @@ def eto_export_xlsx():
 # -----------ИСТОРИЯ ПРОБЕГОВ ЕТО ----------------------------------------------------------
 @application.route('/eto/save_history')
 def eto_save_history():
+    """Запускает ручное сохранение истории пробегов и возвращает пользователя на страницу ЕТО."""
     try:
         save_history(session.get('selected_park') or "14 парк")
         flash("Пробеги и суточный пробег сохранены.", "success")
@@ -3901,6 +3850,7 @@ def eto_save_history():
 
 
 def save_history(park="14 парк"):
+    """Записывает историю пробегов автобусов указанного парка, по умолчанию 14-го."""
     cars = Car.query.filter_by(location=park).order_by(Car.bort).all()
     today = date.today()
     yesterday = today - timedelta(days=1)
@@ -3929,6 +3879,7 @@ def save_history(park="14 парк"):
 
 
 def scheduled_save_history():
+    """Запускает сохранение истории пробегов из планировщика в контексте приложения."""
     with application.app_context():
         try:
             save_history()
@@ -3939,6 +3890,7 @@ def scheduled_save_history():
 
 @application.route('/get_history/<bort>')
 def get_history(bort):
+    """Возвращает общий и суточный пробег борта в JSON, начиная с последней даты."""
     records = History.query.filter_by(bort=bort).order_by(History.record_date.desc()).all()
     history = [{
         'record_date': r.record_date.strftime('%Y-%m-%d'),
@@ -3951,6 +3903,7 @@ def get_history(bort):
 # -------------ВЫБОР ПАРКА-------------------------------------------------------------------------------------------@
 @application.route('/set_park', methods=['POST'])
 def set_park():
+    """Проверяет доступ к запрошенному парку перед его выбором в сессии."""
     if not current_user.is_authenticated:
         return jsonify({'success': False, 'message': 'Пользователь не авторизован'}), 401
 
@@ -3970,6 +3923,7 @@ def set_park():
 # -------------ВЫГРУЗКА СПИСКА В ЭКСЕЛЬ-------------------------------------------------------------------------------------------
 @application.route('/export_tasks')
 def export_tasks():
+    """Выгружает заявки выбранного парка в Excel с расчётом длительности простоя."""
     if not current_user.is_authenticated:
         return redirect(url_for('login'))
 
@@ -3984,6 +3938,7 @@ def export_tasks():
     moscow_tz = pytz.timezone('Europe/Moscow')
 
     def format_repair_downtime(start_dt, end_dt):
+        """Для простоя меньше суток округляет часы вверх, для более длительного выводит доли суток."""
         if not start_dt:
             return ''
 
@@ -4254,6 +4209,7 @@ def normalize_datetime(value):
 
 @application.route('/export_all_tasks', methods=['GET', 'POST'])
 def export_all_tasks():
+    """Выгружает заявки парка в Excel с фильтрацией по периоду, часам и типу даты из формы."""
     if not current_user.is_authenticated:
         return redirect(url_for('login'))
 
@@ -4416,6 +4372,7 @@ def export_all_tasks():
 
 @application.route('/so')
 def so():
+    """Показывает транспорт выбранного парка со статусами сезонного обслуживания."""
     selected_park = session.get('selected_park')
     location_map = PARK_TO_LOCATION.get(selected_park)
     if not location_map:
@@ -4458,6 +4415,7 @@ def so():
 
 @application.route('/download_service_status')
 def download_service_status():
+    """Формирует файл со статусами сезонного обслуживания транспорта."""
     selected_park = session.get('selected_park')
     if not selected_park:
         return jsonify({'error': 'Парк не выбран'}), 400
@@ -4518,6 +4476,7 @@ def download_service_status():
 
 @application.route('/update_service_status', methods=['POST'])
 def update_service_status():
+    """Сохраняет изменение статуса сезонного обслуживания для выбранной машины."""
     if not current_user.is_authenticated:
         return jsonify({'error': 'Требуется авторизация'}), 401
 
@@ -4553,6 +4512,7 @@ def update_service_status():
 # -------------Эвакуация--------------------------------------------------------
 @application.route('/evacuation')
 def evacuation():
+    """Подготавливает данные парка для формы заявки на эвакуацию."""
     if not current_user.is_authenticated:
         return redirect(url_for('login'))
 
@@ -4584,6 +4544,7 @@ def evacuation():
 
 @application.route('/get_vehicles')
 def get_vehicles():
+    """Ищет транспорт для эвакуации с учётом доступных парков и объединённых площадок."""
     query = request.args.get('q', '')
     selected_park = session.get('selected_park', '')
     if selected_park != 'Нагатино':
@@ -4623,6 +4584,7 @@ def get_vehicles():
 
 @application.route('/get_gos_number/<bort>')
 def get_gos_number(bort):
+    """Возвращает госномер по борту или пустую строку с HTTP 404, если машина не найдена."""
     # Проверяем в таблице Car
     car = Car.query.filter_by(bort=bort).first()
     if car and car.gos_number:
@@ -4638,6 +4600,7 @@ def get_gos_number(bort):
 
 @application.route('/generate_evacuation', methods=['POST'])
 def generate_evacuation():
+    """Заполняет шаблон заявки на эвакуацию данными формы и отправляет документ пользователю."""
     if not current_user.is_authenticated:
         flash('Требуется авторизация', 'error')
         return redirect(url_for('login'))
@@ -4767,6 +4730,7 @@ TELEGRAM_MAX_LEN = 4096
 
 
 def send_telegram_message(message: str, chat_id: str):
+    """Разбивает HTML-сообщение по лимиту Telegram и возвращает ответ на последнюю часть."""
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
 
     parts = [
@@ -4800,6 +4764,7 @@ TO_DATE_RE = re.compile(r'(\d{1,2})\.(\d{1,2})')
 
 
 def clean_excel_text(value):
+    """Очищает значение ячейки Excel от неразрывных пробелов и повторяющихся пропусков."""
     if value is None:
         return ''
 
@@ -4810,6 +4775,7 @@ def clean_excel_text(value):
 
 
 def detect_to_park(value):
+    """Определяет парк по тексту из графика ТО. Для неизвестной площадки возвращает None."""
     text = clean_excel_text(value).lower().replace('ё', 'е')
 
     if not text:
@@ -4840,6 +4806,7 @@ def detect_to_park(value):
 
 
 def parse_schedule_date(value, year):
+    """Извлекает дату из datetime или подставляет указанный год к дню и месяцу из текста."""
     if isinstance(value, datetime):
         return value.date()
 
@@ -4856,6 +4823,7 @@ def parse_schedule_date(value, year):
 
 
 def normalize_to_type(value):
+    """Приводит обозначения видов ТО из таблицы к единому формату графика."""
     text = clean_excel_text(value)
     upper = text.upper().replace(' ', '').replace('Ё', 'Е')
 
@@ -4893,6 +4861,7 @@ def normalize_to_type(value):
 
 
 def normalize_task_board(value):
+    """Очищает бортовой номер из формы или Excel. Пустое значение и «резерв» заменяет на None."""
     text = clean_excel_text(value)
 
     if not text or text.lower() == 'резерв':
@@ -4902,6 +4871,10 @@ def normalize_task_board(value):
 
 
 def parse_to_schedule_excel(file_storage, year):
+    """Читает график ТО с одноимённого листа или активного листа книги.
+
+    Находит строки с датами и собирает записи по бортам без записи в БД.
+    """
     workbook = openpyxl.load_workbook(file_storage, data_only=True)
 
     if 'график ТО' in workbook.sheetnames:
@@ -4957,6 +4930,7 @@ def parse_to_schedule_excel(file_storage, year):
 @application.route('/to_schedule/upload_excel', methods=['POST'])
 @login_required
 def upload_to_schedule_excel():
+    """Загружает график ТО из Excel и возвращает пользователя к соответствующему месяцу."""
     user = db.session.query(User).filter_by(username=current_user.username).first()
 
     if not user or user.company not in ['Сетранс', 'МГТ']:
@@ -5022,6 +4996,7 @@ def upload_to_schedule_excel():
 
 @application.route('/to_schedule', methods=['GET', 'POST'])
 def to_schedule():
+    """Обрабатывает изменения графика ТО и готовит календарь с состояниями связанных заявок."""
     if not current_user.is_authenticated:
         flash('Пожалуйста, войдите в систему', 'error')
         return redirect(url_for('index'))
@@ -5293,6 +5268,7 @@ def to_schedule():
         history_by_bort.setdefault(history_entry.bort, []).append(history_entry)
 
     def get_recent_to_warning(entry):
+        """Ищет в истории борта недавнее ТО для предупреждения, исключая текущую запись и отказы."""
         for history_entry in reversed(history_by_bort.get(entry.bort, [])):
             if history_entry.id == entry.id:
                 continue
@@ -5413,7 +5389,11 @@ def to_schedule():
 
 
 def create_tasks_from_to_schedule():
-    """Ежедневно в 8:00 создаёт заявки Task из TOSchedule на сегодня"""
+    """Создаёт заявки по сегодняшнему графику ТО под блокировкой MySQL.
+
+    Пропускает уже обработанные записи и повторные ТО одного борта в том же
+    парке за день, даже если предыдущая заявка закрыта или отклонена.
+    """
     with application.app_context():
         lock_name = 'create_tasks_from_to_schedule'
         lock_acquired = False
@@ -5559,6 +5539,7 @@ def create_tasks_from_to_schedule():
 
 @application.route('/to_schedule/export', methods=['GET'])
 def to_schedule_export():
+    """Формирует файл Excel с графиком ТО за выбранный период."""
     # Проверка компании пользователя
     user = db.session.query(User).filter_by(username=current_user.username).first()
     if not user or user.company not in ['Сетранс', 'МГТ']:
@@ -5670,6 +5651,7 @@ def to_schedule_export():
 # -------------ВИДНЫ ТОЛЬКО ДОСТУПНЫЕ ПАРКИ В BASE.HTML--------------------------------------------------------------------------------------------
 @application.context_processor
 def inject_allowed_parks():
+    """Передаёт шаблонам список парков, доступных текущему пользователю."""
     allowed_parks = []
     try:
         if current_user.is_authenticated:
@@ -5687,6 +5669,7 @@ def inject_allowed_parks():
 # -------------ОТПРАВКА ОТЧЕТА НА 19-00 В ТЕЛЕГУ--------------------------------------------------------------------------------------------
 
 def send_itr_19_reports():
+    """Собирает отчёты ИТР на 19:00 и отправляет их в Telegram по настройкам парков."""
     with application.app_context():  # ✅ добавляем контекст Flask
         today = datetime.now(tz).date()
         formatted_date = today.strftime("%d.%m.%Y")
@@ -5750,6 +5733,7 @@ def send_itr_19_reports():
             ).all()
 
             def fmt(lst):
+                """Сортирует значения для сообщения и подставляет «Нет данных» для пустого списка."""
                 return "\n".join(sorted([r.col for r in lst])) if lst else "Нет данных"
 
             message = (
@@ -5768,6 +5752,7 @@ def send_itr_19_reports():
 
 
 def scheduled_send_itr_19_reports():
+    """Запускает рассылку вечерних отчётов под блокировкой планировщика."""
     return run_scheduler_job_once("send_itr_19_reports", send_itr_19_reports)
 
 
@@ -5775,6 +5760,7 @@ def scheduled_send_itr_19_reports():
 
 @application.route('/reports_ktg', methods=['GET', 'POST'])
 def reports_ktg():
+    """Собирает срезы за выбранный день и рассчитывает КТГ по контрактам."""
     if not current_user.is_authenticated:
         return redirect(url_for('login'))
 
@@ -5850,6 +5836,7 @@ def reports_ktg():
     }
 
     def get_report_counts(table):
+        """Подсчитывает записи выбранного среза по контрактам автобусов за отчётный день."""
         rows = db.session.query(
             Car.contract,
             func.count(Car.id)
@@ -5878,6 +5865,9 @@ def reports_ktg():
     }
 
     def ktg_percent(contract, report_key):
+        """Вычисляет процент готового транспорта с точностью до сотых. Для пустого парка возвращает
+        ноль.
+        """
         total = fleet_counts.get(contract, 0)
         in_report = report_counts[report_key].get(contract, 0)
 
@@ -5932,6 +5922,7 @@ def reports_ktg():
 
     # Основные списки бортов для вывода в таблицу
     def get_report_items(table):
+        """Выбирает борта и контракты за день с учётом фильтров парка и контракта."""
         query = table.query.with_entities(table.col1, table.contract).filter(
             table.date >= day_start,
             table.date < day_end,
@@ -5949,6 +5940,7 @@ def reports_ktg():
     report_19 = get_report_items(Report19Table)
 
     def format_items(items):
+        """Отбрасывает пустые номера бортов и сортирует остальные для вывода в отчёте."""
         result = []
 
         for col1, contract in items:
@@ -6056,6 +6048,7 @@ def reports_ktg():
 # --- УДАЛЕНИЕ ЗНАЧЕНИЯ ---
 @application.route('/delete_value', methods=['POST'])
 def delete_value():
+    """Удаляет значение из выбранного среза КТГ и возвращает к отчёту с прежними фильтрами."""
     table = request.form.get('table')
     value = request.form.get('value')
     date_str = request.form.get('date')
@@ -6094,6 +6087,7 @@ def delete_value():
 # --- ДОБАВЛЕНИЕ ЗНАЧЕНИЯ ---
 @application.route('/add_value', methods=['POST'])
 def add_value():
+    """Добавляет значение в выбранный срез КТГ и возвращает к отчёту за указанную дату."""
     value = request.form.get('value')
     table = request.form.get('table')
     date_str = request.form.get('date')
@@ -6126,6 +6120,7 @@ def add_value():
 @application.route('/update_event_status', methods=['POST'])
 @login_required
 def update_event_status():
+    """Обновляет тип события заявки. Значение none в форме снимает отметку."""
     task_id = request.form.get('task_id')
     event_type = request.form.get('event_type')
 
@@ -6142,6 +6137,7 @@ def update_event_status():
 @application.route('/dashboard')
 @login_required
 def dashboard():
+    """Формирует показатели панели для выбранного парка и периода."""
     from dashboard_metrics import build_dashboard_metrics
 
     park = session.get('selected_park')
@@ -6163,7 +6159,7 @@ def dashboard():
 # ----рассчет МГТ0223-25------------------------------------------------------------------------------------------------------------------------------
 
 def parse_excel_datetime(value):
-    """Универсальный парсинг даты из Excel"""
+    """Разбирает datetime, серийный номер Excel или строку с датой и временем. При ошибке возвращает None."""
     if not value:
         return None
 
@@ -6189,6 +6185,7 @@ def parse_excel_datetime(value):
 @application.route('/checkpoints', methods=['GET', 'POST'])
 @login_required
 def checkpoints():
+    """Разбирает Excel по бортовым номерам, стадиям и датам создания для страницы контрольных точек."""
     if request.method == 'POST':
         session.pop('checkpoint_results', None)  # очищаем старое
 
@@ -6342,6 +6339,11 @@ def checkpoints():
 
 # -------------ТРИГГЕРЫ--------------------------------------------------------------------------------------------
 def sync_repair_plan():
+    """Проверяет кэш планов на сегодня по Москве и при необходимости загружает данные.
+
+    Возвращает True при актуальном кэше или успешном обновлении и False,
+    если отсутствуют учётные данные или обновить планы не удалось.
+    """
     day = datetime.now(tz).date()
     path = application.config['REPAIR_PLAN_CACHE_PATH']
     stations = set(PARK_NAME.values())
@@ -6370,6 +6372,9 @@ def sync_repair_plan_command():
 
 
 def add_scheduler_job(job_id, func, trigger, *, misfire_grace_time=1800):
+    """Регистрирует задание по идентификатору, объединяя пропущенные запуски и запрещая
+    параллельные экземпляры.
+    """
     scheduler.add_job(
         func,
         trigger,
@@ -6382,6 +6387,9 @@ def add_scheduler_job(job_id, func, trigger, *, misfire_grace_time=1800):
 
 
 def start_scheduler():
+    """Настраивает фоновые задания по московскому времени и запускает планировщик, если он ещё не
+    работает.
+    """
     from ktg_history import register_ktg_scheduler_jobs
     if scheduler.running:
         return
@@ -6441,6 +6449,9 @@ def start_scheduler():
 
 @application.before_request
 def check_disabled_parks():
+    """Переключает пользователя с отключённого парка на доступный или завершает сеанс, если выбора
+    нет.
+    """
     if current_user.is_authenticated:
         selected_park = session.get('selected_park')
         if selected_park in DISABLED_PARKS:
@@ -6475,7 +6486,7 @@ class KtgSnapshot(db.Model):
         db.Index('ix_ktg_snapshot_park_time', 'park', 'recorded_at'),
     )    
 
-from body_repair_sync import BodyRepair, register_body_repair_routes
+from body_repair_sync import register_body_repair_routes
 register_body_repair_routes(application)
 
 yandex_requests = YandexRequests(application, db, Task, Car, Elcar)
