@@ -34,12 +34,10 @@
         notice.textContent = errorMessage;
         notice.hidden = false;
     }
-    function ensureFresh() {
-        if (pending) return pending;
-        if (fresh()) { apply(meta.content); return Promise.resolve(meta.content); }
-        pending = (async () => {
+    async function requestToken() {
+        for (let attempt = 0; attempt < 2; attempt++) {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 10000);
+            const timer = setTimeout(() => controller.abort(), 15000);
             try {
                 const response = await originalFetch.call(window, refreshUrl, {
                     method: 'GET', credentials: 'same-origin', cache: 'no-store',
@@ -50,13 +48,22 @@
                 }
                 const data = await response.json();
                 if (typeof data.csrf_token !== 'string' || !data.csrf_token) throw new Error(errorMessage);
-                apply(data.csrf_token); refreshedAt = Date.now();
-                const notice = document.getElementById('csrfRefreshError');
-                if (notice) notice.hidden = true;
                 return data.csrf_token;
-            } catch (_) { throw new Error(errorMessage); }
+            } catch (_) {
+                if (attempt === 1) throw new Error(errorMessage);
+            }
             finally { clearTimeout(timer); }
-        })().finally(() => { pending = null; });
+        }
+    }
+    function ensureFresh() {
+        if (pending) return pending;
+        if (fresh()) { apply(meta.content); return Promise.resolve(meta.content); }
+        pending = requestToken().then(token => {
+            apply(token); refreshedAt = Date.now();
+            const notice = document.getElementById('csrfRefreshError');
+            if (notice) notice.hidden = true;
+            return token;
+        }).finally(() => { pending = null; });
         return pending;
     }
     function updateBody(body, headers, token) {

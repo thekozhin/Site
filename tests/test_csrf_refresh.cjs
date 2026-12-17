@@ -11,7 +11,7 @@ function browser() {
     const calls = [], nativeSubmits = [], xhrSends = [], forms = [], notices = new Map();
     const documentEvents = new Map(), windowEvents = new Map();
     const meta = {content: 'expired', setAttribute(name, value) { this[name] = value; }};
-    const state = {fail: false, barrier: null, refreshes: 0};
+    const state = {fail: false, transientFailure: false, barrier: null, refreshes: 0};
     const snapshot = body => body instanceof FormData || body instanceof URLSearchParams
         ? Object.fromEntries(body.entries()) : body;
     class Form {
@@ -58,6 +58,10 @@ function browser() {
                 state.refreshes++;
                 if (state.barrier) await state.barrier;
                 if (state.fail) return new Response('Unavailable', {status: 503});
+                if (state.transientFailure) {
+                    state.transientFailure = false;
+                    return new Response('Unavailable', {status: 503});
+                }
                 return new Response(JSON.stringify({csrf_token: `fresh-${state.refreshes}`}), {headers: {'content-type': 'application/json'}});
             }
             return new Response('{}', {headers: {'content-type': 'application/json'}});
@@ -110,12 +114,23 @@ test('concurrent mutations share a refresh but each mutation is sent once', asyn
 test('failed refresh keeps work intact, sends no mutation, and allows later retry', async () => {
     const b = browser(), form = new b.Form(); b.state.fail = true;
     await assert.rejects(b.window.fetch('/save', {method: 'POST'}), /Введённые данные сохранены/);
-    assert.deepEqual(b.calls.map(c => c.url), ['/csrf-token']);
+    assert.deepEqual(b.calls.map(c => c.url), ['/csrf-token', '/csrf-token']);
     assert.equal(form.inputs[1].value, 'Ремонт дверей');
     assert.equal(b.notices.size, 1);
     b.state.fail = false;
     await b.window.fetch('/save', {method: 'POST'});
     assert.equal(b.calls.at(-1).url, '/save');
+});
+
+test('a temporary refresh failure retries only the token and saves the form once', async () => {
+    const b = browser(), form = new b.Form();
+    b.state.transientFailure = true;
+    form.requestSubmit();
+    await tick(); await tick();
+    assert.equal(b.state.refreshes, 2);
+    assert.equal(b.nativeSubmits.length, 1);
+    assert.equal(b.nativeSubmits[0].inputs[0].value, 'fresh-2');
+    assert.equal(b.nativeSubmits[0].inputs[1].value, 'Ремонт дверей');
 });
 
 test('ordinary form refresh keeps the clicked save/delete submitter', async () => {

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <script src="{{ url_for('static', filename='js/csrf-refresh.js', v='1') }}" data-refresh-url="{{ url_for('csrf_token_refresh') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/csrf-refresh.js', v='2') }}" data-refresh-url="{{ url_for('csrf_token_refresh') }}" defer></script>
     <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v='golos-1') }}">
