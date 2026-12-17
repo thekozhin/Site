@@ -2,6 +2,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 import threading
 import time as _time
+import slow_requests
 import math
 from pathlib import Path
 
@@ -236,12 +237,14 @@ request_load_metrics = RequestLoadMetrics()
 
 @application.before_request
 def begin_http_load_measurement():
+    slow_requests.start()
     user_id = current_user.get_id() if current_user.is_authenticated else None
     request.environ['http_load_started_at'] = request_load_metrics.begin_request(user_id)
 
 
 @application.after_request
 def finish_http_load_measurement(response):
+    slow_requests.finish(application.logger, response.status_code)
     started_at = request.environ.get('http_load_started_at')
     if started_at is not None:
         request_load_metrics.finish_request(started_at, response.status_code)
@@ -287,6 +290,8 @@ if make_url(application.config['SQLALCHEMY_DATABASE_URI']).drivername in ('mysql
 
 application.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 db = SQLAlchemy(application)
+with application.app_context():
+    slow_requests.install(application, db.engine)
 
 
 PARK_TO_LOCATION = {
