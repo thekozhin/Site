@@ -4882,12 +4882,18 @@ def parse_to_schedule_excel(file_storage, year):
     else:
         sheet = workbook.active
 
+    # В графике названия парков могут быть в A или B, а даты идут парами справа.
+    park_col = 1
+    if not any(detect_to_park(sheet.cell(row=row, column=1).value)
+               for row in range(1, sheet.max_row + 1)):
+        park_col = 2
+
     header_rows = []
 
     for row in range(1, sheet.max_row + 1):
         dates_by_col = {}
 
-        for col in range(2, sheet.max_column + 1, 2):
+        for col in range(park_col + 1, sheet.max_column + 1, 2):
             parsed_date = parse_schedule_date(sheet.cell(row=row, column=col).value, year)
 
             if parsed_date:
@@ -4903,7 +4909,7 @@ def parse_to_schedule_excel(file_storage, year):
         current_park = None
 
         for row in range(header_row + 1, next_header_row):
-            park = detect_to_park(sheet.cell(row=row, column=1).value)
+            park = detect_to_park(sheet.cell(row=row, column=park_col).value)
 
             if park:
                 current_park = park
@@ -4951,6 +4957,10 @@ def upload_to_schedule_excel():
         flash('Не удалось прочитать Excel-файл', 'error')
         return redirect(url_for('to_schedule'))
 
+    if not records:
+        flash('В Excel-файле не найдены записи графика ТО', 'error')
+        return redirect(url_for('to_schedule'))
+
     days_of_week = {
         0: 'Понедельник',
         1: 'Вторник',
@@ -4987,7 +4997,7 @@ def upload_to_schedule_excel():
 
     db.session.commit()
 
-    target_date = records[0]['date'] if records else datetime.now().date()
+    target_date = records[0]['date']
     flash(f'График ТО загружен: добавлено {added}, обновлено {updated}', 'success')
 
     return redirect(url_for('to_schedule', month=target_date.month, year=target_date.year))
