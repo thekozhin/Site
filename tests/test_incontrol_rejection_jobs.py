@@ -561,8 +561,9 @@ def test_already_closed_bound_request_can_be_closed_locally_without_touching_new
 
 @pytest.mark.parametrize('remote_open', [False, True])
 @pytest.mark.parametrize('wrong_type', [False, True])
+@pytest.mark.parametrize('previous_state', ['error', 'done'])
 def test_closed_remote_plan_releases_failed_process_from_another_user(
-    rejection_page, monkeypatch, remote_open, wrong_type,
+    rejection_page, monkeypatch, remote_open, wrong_type, previous_state,
 ):
     import incontrol as jobs
 
@@ -574,7 +575,7 @@ def test_closed_remote_plan_releases_failed_process_from_another_user(
     fingerprint = integration.checks.fingerprint(task)
     failed = integration.model(
         id='failed-other-user', task_id=task.id, user_id=old_user.id,
-        remote_id=10, state='error', updated_at=utcnow(),
+        remote_id=10, state=previous_state, updated_at=utcnow(),
         payload_encrypted=integration.pack({'started': True, 'remote_id': 10, 'fingerprint': fingerprint}),
     )
     draft = integration.model(

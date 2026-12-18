@@ -2221,6 +2221,11 @@ class IncontrolRejections:
 
     def remote_to_recheck_in_plan(self, task, blocked_run):
         """Разрешить перепроверку, если старая привязка закрыта или имеет другой тип."""
+        if blocked_run.state == 'done':
+            payload = self.plan_for_blocked_run(task, blocked_run)
+            if payload and payload.get('remote_closed') == blocked_run.remote_id:
+                return blocked_run.remote_id
+            return None
         if blocked_run.state not in ('error', 'unavailable') and not self.stale_code(blocked_run):
             return None
         payload = self.plan_for_blocked_run(task, blocked_run)
