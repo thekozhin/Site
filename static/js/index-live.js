@@ -208,6 +208,20 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!modal) return;
     const body = modal.querySelector('.modal-body');
     body.addEventListener('click', event => {
+        const editor = event.target.closest('.repair-work-top-edit');
+        const classification = body.querySelector('.repair-work-top-classification');
+        if (editor) {
+            event.preventDefault();
+            classification.querySelector('[data-fault-label]').textContent = editor.dataset.label;
+            classification.querySelector('select').value = editor.dataset.group;
+            classification.querySelector('[role="alert"]').textContent = '';
+            classification.showModal();
+            return;
+        }
+        if (event.target.closest('[data-cancel]') && classification) {
+            classification.close();
+            return;
+        }
         const board = event.target.closest('.repair-work-top-board');
         if (!board) return;
         const card = body.querySelector('.repair-work-top-card');
@@ -222,6 +236,44 @@ document.addEventListener('DOMContentLoaded', () => {
         card.querySelector('.repair-work-top-card-descriptions').replaceChildren(...descriptions);
         card.querySelector('.repair-work-top-history').href = board.dataset.historyUrl;
         card.showModal();
+    });
+    body.addEventListener('submit', async event => {
+        const form = event.target.closest('.repair-work-top-classification form');
+        if (!form) return;
+        event.preventDefault();
+        const dialog = form.closest('dialog');
+        const save = form.querySelector('[type="submit"]');
+        const error = form.querySelector('[role="alert"]');
+        save.disabled = true;
+        error.textContent = '';
+        try {
+            const response = await fetch(form.dataset.url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content,
+                },
+                body: JSON.stringify({
+                    label: dialog.querySelector('[data-fault-label]').textContent,
+                    group: form.querySelector('select').value,
+                }),
+            });
+            if (!response.ok || response.redirected) throw new Error();
+        } catch {
+            error.textContent = 'Не удалось сохранить группу. Попробуйте ещё раз.';
+            save.disabled = false;
+            return;
+        }
+        dialog.close();
+        if (!body.contains(dialog)) return;
+        try {
+            const response = await fetch(modal.dataset.url);
+            if (!response.ok || response.redirected) throw new Error();
+            const html = await response.text();
+            if (body.contains(dialog)) body.innerHTML = html;
+        } catch {
+            if (body.contains(dialog)) body.textContent = 'Группа сохранена. Откройте окно ещё раз для обновления.';
+        }
     });
     body.addEventListener('keydown', event => {
         if (event.key === 'Escape' && event.target.closest('.repair-work-top-card[open]')) {

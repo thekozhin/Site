@@ -26,7 +26,7 @@ from flask_limiter.util import get_remote_address
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import and_, or_, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import selectinload
 from flask import render_template, request, redirect, url_for, flash
 from apscheduler.triggers.cron import CronTrigger
@@ -50,7 +50,7 @@ from dotenv import load_dotenv
 from zoneinfo import ZoneInfo
 from yandex_mail import MAIL_TASK_AUTHOR, MailError, YandexRequests
 from task_import_matching import active_repairs_for_board
-from repair_work_top import top_repair_work
+from repair_work_top import GROUPS, classification_key, top_repair_work
 from vehicle_excel_sync import ELECTRIC_CONTRACTS, PARK_BY_SITE, read_vehicle_rows
 from repair_plan import fetch_repair_plans, read_repair_plans, save_repair_plans
 
@@ -653,6 +653,13 @@ class TaskRepairNote(db.Model):
     saved_at = db.Column(db.DateTime, nullable=False)
     ready = db.Column(db.Boolean, nullable=False, default=True)
     source_tag = db.Column(db.String(20))
+
+
+class RepairWorkClassification(db.Model):
+    __tablename__ = 'repair_work_classification'
+
+    fault_key = db.Column(db.String(64), primary_key=True)
+    group_name = db.Column(db.String(100), nullable=False)
 
 
 def get_active_task_for_board(board_number, *, lock=False):
@@ -1532,18 +1539,52 @@ def index_repair_work_top():
     shift_start, shift_end = repair_shift_bounds(datetime.now(tz))
     descriptions = Task.query.filter_by(park=park).with_entities(Task.board_number, Task.description)
     descriptions = descriptions.order_by(Task.board_number, Task.id)
-    current_top, current_unclassified = top_repair_work(descriptions.filter(Task.status == 'in_repair'))
+    overrides = dict(db.session.query(RepairWorkClassification.fault_key, RepairWorkClassification.group_name).all())
+    current_top, current_unclassified = top_repair_work(
+        descriptions.filter(Task.status == 'in_repair'), overrides,
+    )
     shift_top, shift_unclassified = top_repair_work(descriptions.filter(
         Task.created_at >= shift_start, Task.created_at < shift_end,
-    ))
+    ), overrides)
     response = make_response(render_template(
         '_index_repair_work_top.html',
         current_top=current_top, current_unclassified=current_unclassified,
         shift_top=shift_top, shift_unclassified=shift_unclassified,
         shift_start=shift_start, shift_end=shift_end,
+        can_edit_classification=current_user.username in allowed_usernames,
+        classification_groups=[group for group, _, _ in GROUPS],
     ))
     response.headers['Cache-Control'] = 'no-store'
     return response
+
+
+@application.post('/index/repair-work-top/classification')
+@login_required
+def update_repair_work_classification():
+    if current_user.company != 'Сетранс' or current_user.username not in allowed_usernames:
+        abort(403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(400)
+    label, group = data.get('label'), data.get('group')
+    if not isinstance(label, str) or not re.search(r'\w', label):
+        abort(400)
+    if group not in [name for name, _, _ in GROUPS]:
+        abort(400)
+
+    key = classification_key(label)
+    db.session.merge(RepairWorkClassification(fault_key=key, group_name=group))
+    try:
+        db.session.commit()
+    except IntegrityError:
+        # Другой администратор мог создать правило одновременно.
+        db.session.rollback()
+        rule = db.session.get(RepairWorkClassification, key)
+        if rule is None:
+            raise
+        rule.group_name = group
+        db.session.commit()
+    return jsonify(ok=True)
 
 
 @application.route('/index')

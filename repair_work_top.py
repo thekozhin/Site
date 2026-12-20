@@ -1,6 +1,7 @@
 """Группировка причин обращения для рейтинга работ выбранного парка."""
 
 import re
+from hashlib import sha256
 from collections import Counter, defaultdict
 
 from task_import_matching import split_repair_description
@@ -270,7 +271,14 @@ def _board_descriptions(requests):
     return {board: list(descriptions) for board, descriptions in boards.items()}
 
 
-def top_repair_work(descriptions):
+def classification_key(label):
+    normalized = re.sub(r'[^\w]+', ' ', label.casefold().replace('ё', 'е')).strip()
+    return sha256(normalized.encode('utf-8')).hexdigest()
+
+
+def top_repair_work(descriptions, overrides=None):
+    overrides = overrides or {}
+    group_indices = {group: index for index, (group, _, _) in enumerate(GROUPS)}
     groups = Counter()
     details = defaultdict(lambda: defaultdict(list))
     unclassified = []
@@ -283,6 +291,10 @@ def top_repair_work(descriptions):
             work = _classify(' '.join(item.split()).rstrip('.'))
             if work is False:
                 continue
+            label = work[1] if work is not None else item
+            override = overrides.get(classification_key(label))
+            if override in group_indices:
+                work = group_indices[override], label
             if work is None:
                 unmatched.append(item)
             else:
