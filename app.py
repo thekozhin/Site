@@ -249,7 +249,7 @@ def finish_http_load_measurement(response):
 
 
 # Список админов
-allowed_usernames = ['admin', 'plotnikovmi', 'orlovsv','korolevbs','bezzemelnayaay','morozovva','kossakovskyiis','dolgopolovay']
+allowed_usernames = ['admin', 'plotnikovmi', 'orlovsv','korolevbs','bezzemelnayaay','morozovva','kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps']
 
 # Настройка подключения к базе данных.
 # Если задан DATABASE_URL (например, локальный SQLite для тестов) - используем его.
@@ -399,7 +399,7 @@ ELCAR1440_CONTRACTS = (
 )
 
 # Графи ТО редактировать
-ALLOWED_USERS = ['plotnikovmi', 'admin', 'kulebakinin', 'korolevbs', 'bezzemelnayaay', 'morozovva', 'kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps']
+ALLOWED_USERS = ['plotnikovmi', 'admin', 'kulebakinin', 'korolevbs', 'bezzemelnayaay', 'morozovva','kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps']
 
 TELEGRAM_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')  # токен берём из окружения (.env)
 
