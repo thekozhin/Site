@@ -6148,23 +6148,20 @@ def update_event_status():
 @login_required
 def dashboard():
     """Формирует показатели панели для выбранного парка и периода."""
-    from dashboard_metrics import build_dashboard_metrics
+    from dashboard_metrics import PERIODS, build_dashboard_metrics
 
     park = session.get('selected_park')
     if park and park not in session.get('available_parks', []):
         abort(403)
-    period = request.args.get('period', 'day')
-    if period not in {'day', 'week', 'month', 'year'}:
-        period = 'day'
-    try:
-        selected_date = date.fromisoformat(request.args.get('date', ''))
-        if not 1900 <= selected_date.year <= 9998:
-            raise ValueError('unsupported year')
-    except ValueError:
-        selected_date = datetime.now(tz).date()
-    metrics = build_dashboard_metrics(KtgSnapshot, db.session, park, period, selected_date)
-    return render_template('dashboard.html', selected_park=park, period=period,
-                           selected_date=selected_date.isoformat(), metrics=metrics)
+    period = request.args.get('period')
+    if period not in PERIODS:
+        period = 'week'
+    metrics = None
+    if park:
+        now = datetime.now(tz).replace(tzinfo=None)
+        shift_start, _ = repair_shift_bounds(now)
+        metrics = build_dashboard_metrics(KtgSnapshot, Task, db.session, park, period, now, shift_start)
+    return render_template('dashboard.html', selected_park=park, period=period, metrics=metrics)
     
 # ----рассчет МГТ0223-25------------------------------------------------------------------------------------------------------------------------------
 

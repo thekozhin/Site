@@ -108,7 +108,7 @@
                             <li><a class="dropdown-item {{ 'active' if request.endpoint == 'reports_ktg' else '' }}"
                                    href="{{ url_for('reports_ktg') }}">КТГ</a></li>
                             <li><a class="dropdown-item {{ 'active' if request.endpoint == 'dashboard' else '' }}"
-                                   href="{{ url_for('dashboard') }}">КТГ и машины в ремонте</a></li>
+                                   href="{{ url_for('dashboard') }}">Наряды и ремонт</a></li>
                             <li><a class="dropdown-item {{ 'active' if request.endpoint == 'summary_reconciliation' else '' }}"
                                    href="{{ url_for('summary_reconciliation') }}">Сверка</a></li>
                         {% endif %}
@@ -158,7 +158,7 @@
                             </ul>
                         </li>
                         <li><a class="dropdown-item {{ 'active' if request.endpoint == 'dashboard' else '' }}"
-                               href="{{ url_for('dashboard') }}">Dashboard</a>
+                               href="{{ url_for('dashboard') }}">Наряды и ремонт</a>
                         </li>
                         <li><a class="dropdown-item {{ 'active' if request.endpoint == 'checkpoints' else '' }}"
                                href="{{ url_for('checkpoints') }}">МГТ0223-25</a>
@@ -363,7 +363,7 @@
 
 
     <main class="site-content">
-        {% set info_pages = [('summary_reconciliation', 'Сверка'), ('dashboard', 'КТГ'), ('to_schedule', 'График ТО'), ('evacuation', 'Эвакуация')] %}
+        {% set info_pages = [('summary_reconciliation', 'Сверка'), ('dashboard', 'Наряды и ремонт'), ('to_schedule', 'График ТО'), ('evacuation', 'Эвакуация')] %}
         {% if current_user.is_authenticated and (request.endpoint in (info_pages | map(attribute=0) | list) or request.endpoint == 'reports_ktg') %}
             <nav class="site-info-nav" aria-label="Разделы Инфо">
                 {% for endpoint, label in info_pages %}

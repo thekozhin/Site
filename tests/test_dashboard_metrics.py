@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import datetime, timedelta
 import pytest
 from dashboard_metrics import build_dashboard_metrics
 
@@ -27,35 +27,48 @@ def dashboard_page(app_ctx):
     return mod, client
 
 
-def test_day_uses_moscow_hours_and_selected_park(dashboard_page):
+def metrics(mod, period, now):
+    return build_dashboard_metrics(mod.KtgSnapshot, mod.Task, mod.db.session, '14 парк',
+                                   period, now, mod.repair_shift_bounds(now)[0])
+
+
+@pytest.mark.parametrize('period,count,hours', [('day', 24, 1), ('week', 42, 4), ('month', 60, 12)])
+def test_rolling_periods(dashboard_page, period, count, hours):
     mod, _ = dashboard_page
-    data = build_dashboard_metrics(mod.KtgSnapshot, mod.db.session, '14 парк', 'day', date(2026, 11, 12))
-    assert len(data['labels']) == 24
-    assert data['ktg'][9:11] == [90, 94]
-    assert data['repair'][9:11] == [10, 6]
-    assert data['ktg'][8] is None
-    assert data['latest'] == {'ktg': 94, 'repair': 6, 'time': '12.11.2026 10:00'}
+    now = datetime(2026, 11, 12, 12)
+    start = now - timedelta(hours=count * hours)
+    for stamp in [start - timedelta(seconds=1), start, start + timedelta(hours=hours),
+                  now, now + timedelta(seconds=1)]:
+        mod.db.session.add(mod.Task(park='14 парк', board_number='123', description='test',
+                                    created_at=start, completed_at=stamp, status='completed'))
+    data = metrics(mod, period, now)
+    chart = data['chart']
+    assert len(chart['labels']) == len(chart['repair']) == len(chart['closed']) == count
+    assert chart['closed'][:2] == [1, 1]
+    assert data['closed'] == 3
+    assert chart['repair'][-1] == (None if period == 'day' else 6)
+    if period == 'day':
+        assert chart['repair'][-3:-1] == [10, 6]
+    assert data['latest']['value'] == 6
+    assert len(data['shifts']) == 30
 
 
-@pytest.mark.parametrize('period,index,ktg,repair,length', [
-    ('week', 3, 92, 8, 7), ('month', 11, 92, 8, 30),
-    ('year', 10, 92, 9.33, 12),
-])
-def test_period_averages_and_boundaries(dashboard_page, period, index, ktg, repair, length):
+def test_shift_cycle_and_separate_event_times(dashboard_page):
     mod, _ = dashboard_page
-    data = build_dashboard_metrics(mod.KtgSnapshot, mod.db.session, '14 парк', period, date(2026, 11, 12))
-    assert len(data['labels']) == length
-    assert data['ktg'][index] == ktg
-    assert data['repair'][index] == repair
-
-
-def test_empty_and_missing_park(dashboard_page):
-    mod, _ = dashboard_page
-    for park in ['Красная Пахра', None]:
-        data = build_dashboard_metrics(mod.KtgSnapshot, mod.db.session, park, 'month', date(2024, 2, 1))
-        assert len(data['labels']) == 29
-        assert not data['has_data']
-        assert data['latest'] is None
+    now = datetime(2026, 12, 24, 8)
+    before = now - timedelta(seconds=1)
+    for park, status in [('14 парк', 'completed'), ('14 парк', 'in_repair'), ('1 парк', 'completed')]:
+        mod.db.session.add(mod.Task(park=park, board_number='123', description='test',
+                                    created_at=before, completed_at=now, status=status))
+    assert metrics(mod, 'day', before)['shifts'][0]['date'] == '23.12.2026'
+    data = metrics(mod, 'week', now)
+    rows = data['shifts']
+    assert [row['number'] for row in rows[:6]] == [3, 1, 4, 2, 3, 1]
+    assert rows[0]['closed'] == data['closed_total'] == 1
+    assert rows[1]['opened'] == data['opened_total'] == 2
+    assert rows[0]['opened'] == rows[1]['closed'] == 0
+    assert data['latest'] is None
+    assert metrics(mod, 'month', now)['shifts'] == rows
 
 
 def test_dashboard_renders_real_data_and_validates_inputs(dashboard_page):
@@ -66,6 +79,8 @@ def test_dashboard_renders_real_data_and_validates_inputs(dashboard_page):
     assert '14 парк' in response.text
     import json, re
     chart = json.loads(re.search(r'<script id="dashboardChartData" type="application/json">(.*?)</script>', response.text)[1])
+    assert 'dashboardDate' not in response.text and 'Данные графика' not in response.text
+    assert 'Заявки по сменам' in response.text and len(chart['closed']) == 24
     assert 999 not in chart['repair']
     for date_arg in ['invalid', '9999-12-31']:
         assert client.get(f'/dashboard?period=bad&date={date_arg}').status_code == 200

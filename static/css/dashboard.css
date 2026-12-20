@@ -1,0 +1,59 @@
+.fleet-dashboard {
+  --accent: #007f78;
+  max-width: 1220px;
+  margin: auto;
+  padding: 28px 20px;
+  font-size: 14px;
+  color: #607087;
+}
+.fleet-dashboard :is(h1,h2,strong) { color: #192942; font-weight: 650; }
+.fleet-dashboard h1 { font-size: 30px; }
+.fleet-dashboard h2 { font-size: 19px; }
+.dash-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.dash-period { display: flex; background: #e5ebf3; border-radius: 13px; padding: 4px; }
+.dash-period a { color: #485974; padding: 10px 20px; border-radius: 10px; text-decoration: none; font-weight: 550; }
+.dash-period a:hover { background: white; }
+.dash-period a[aria-current] { background: #213756; color: white; }
+.fleet-dashboard section {
+  margin-top: 18px;
+  background: white;
+  border: 1px solid #dfe6ef;
+  border-radius: 18px;
+  padding: 22px 26px;
+}
+.dash-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+.dash-cards section { position: relative; }
+.dash-cards section + section { --accent: #7054cd; }
+.dash-cards h2 { font-size: 17px; }
+.dash-cards h2::before {
+  content: "";
+  display: inline-block;
+  background: var(--accent);
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  margin-right: 10px;
+}
+.dash-mini { position: absolute; width: 29%; height: 52px; right: 5%; bottom: 20px; }
+.dash-plot { position: relative; height: clamp(280px, 40vh, 390px); margin-top: 20px; }
+.fleet-dashboard strong { font-size: 21px; }
+.fleet-dashboard strong:last-of-type, .fleet-dashboard td:last-child { color: var(--accent); }
+.dash-cards strong { font-size: 38px; margin-right: 8px; }
+.fleet-dashboard table { width: 100%; margin-top: 18px; font-variant-numeric: tabular-nums; color: #192942; }
+.fleet-dashboard :is(th,td) { text-align: right; padding: 13px 16px; border-bottom: 1px solid #e8edf4; }
+.fleet-dashboard :is(th,td):first-child { text-align: left; }
+.fleet-dashboard th { background: #f4f7fb; color: #596b83; }
+.fleet-dashboard td:last-child { font-weight: 650; }
+.fleet-dashboard tr:hover { background: #f7faff; }
+.fleet-dashboard td span { display: inline-block; margin: 0 12px; padding: 4px 10px; border-radius: 7px; background: #edf1fa; color: #39547b; }
+@media (max-width: 760px) {
+  .fleet-dashboard { padding: 16px 6px; }
+  .fleet-dashboard section { padding: 14px 10px; }
+  .dash-cards { grid-template-columns: 1fr; gap: 0; }
+  .dash-period a { padding: 9px 14px; }
+  .fleet-dashboard :is(th,td) { padding: 9px 2px; font-size: 12px; }
+  .fleet-dashboard td span { margin: 0; padding: 3px; }
+}
+@media (max-width: 950px) {
+  .dash-mini { display: none; }
+}

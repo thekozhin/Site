@@ -1,56 +1,68 @@
-"""История dashboard: только сохранённые снимки выбранного парка."""
-from datetime import datetime, timedelta
-from calendar import monthrange
+"""Показатели парка по московскому времени, как в полях DATETIME базы."""
+from datetime import date, timedelta
 
-from sqlalchemy import func, extract
+PERIODS = {
+    'day': (24, 1, 'Последние 24 часа · по часам'),
+    'week': (42, 4, 'Последние 7 дней · каждые 4 часа'),
+    'month': (60, 12, 'Последние 30 дней · каждые 12 часов'),
+}
+SHIFT_CYCLE = (3, 2, 4, 1)
+SHIFT_ANCHOR = date(2026, 12, 20)
 
 
-def build_dashboard_metrics(model, session, park, period, selected_date):
-    start_date = selected_date
-    if period == 'week':
-        start_date -= timedelta(days=start_date.weekday())
-    elif period == 'month':
-        start_date = start_date.replace(day=1)
-    elif period == 'year':
-        start_date = start_date.replace(month=1, day=1)
-    if period == 'year':
-        end_date = start_date.replace(year=start_date.year + 1)
-    elif period == 'month':
-        end_date = start_date + timedelta(days=monthrange(start_date.year, start_date.month)[1])
-    else:
-        end_date = start_date + timedelta(days=7 if period == 'week' else 1)
-    start, end = datetime.combine(start_date, datetime.min.time()), datetime.combine(end_date, datetime.min.time())
-    if period == 'day':
-        bucket = extract('hour', model.recorded_at)
-        keys = list(range(24))
-        labels = [f'{hour:02d}:00' for hour in keys]
-        aggregation = 'Средние значения за час'
-    elif period == 'year':
-        bucket = extract('month', model.recorded_at)
-        keys = list(range(1, 13))
-        labels = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек']
-        aggregation = 'Средние значения за месяц'
-    else:
-        bucket = func.date(model.recorded_at)
-        days = [start_date + timedelta(days=i) for i in range((end_date - start_date).days)]
-        keys = [day.isoformat() for day in days]
-        labels = [day.strftime('%d.%m') for day in days]
-        aggregation = 'Средние значения за сутки'
-    values, latest = {}, None
-    if park:
-        filters = (model.park == park, model.recorded_at >= start, model.recorded_at < end)
-        rows = session.query(bucket, func.avg(model.ktg_park), func.avg(model.in_repair)).filter(*filters).group_by(bucket).all()
-        # MySQL возвращает DATE как date, SQLite — как строку.
-        values = {(key.isoformat() if hasattr(key, 'isoformat') else key): (ktg, repair)
-                  for key, ktg, repair in rows}
-        latest = session.query(model).filter(*filters).order_by(model.recorded_at.desc(), model.id.desc()).first()
+def build_dashboard_metrics(snapshot, task, session, park, period, now, shift_start):
+    count, hours, caption = PERIODS[period]
+    step = timedelta(hours=hours)
+    start = now - count * step
+    month_start = shift_start - timedelta(days=29)
+    shifts = []
+    for offset in range(30):
+        day = month_start.date() + timedelta(days=offset)
+        number = SHIFT_CYCLE[(day - SHIFT_ANCHOR).days % len(SHIFT_CYCLE)]
+        shifts.append(dict(date=day.strftime('%d.%m.%Y'), number=number, opened=0, closed=0))
+
+    # Период графика скользящий, а строки таблицы всегда начинаются в 08:00.
+    closed = [0] * count
+    openings = session.query(task.created_at).filter(
+        task.park == park, task.created_at >= month_start, task.created_at <= now)
+    for (timestamp,) in openings:
+        shifts[(timestamp - month_start).days]['opened'] += 1
+
+    completions = session.query(task.completed_at).filter(
+        task.park == park, task.status == 'completed',
+        task.completed_at >= min(start, month_start), task.completed_at <= now)
+
+    def bucket(timestamp):
+        # Событие ровно в момент запроса относится к последнему интервалу.
+        return min((timestamp - start) // step, count - 1)
+
+    for (timestamp,) in completions:
+        if timestamp >= month_start:
+            shifts[(timestamp - month_start).days]['closed'] += 1
+        if timestamp >= start:
+            closed[bucket(timestamp)] += 1
+
+    repair = [None] * count
+    latest = None
+    snapshots = session.query(snapshot.recorded_at, snapshot.in_repair).filter(
+        snapshot.park == park, snapshot.recorded_at >= start,
+        snapshot.recorded_at <= now).order_by(snapshot.recorded_at, snapshot.id)
+    for timestamp, value in snapshots:
+        repair[bucket(timestamp)] = value
+        latest = dict(value=value, time=timestamp.strftime('%d.%m %H:%M'))
+
+    boundaries = [start + i * step for i in range(count + 1)]
     return {
-        'labels': labels,
-        'ktg': [round(values[key][0], 2) if key in values and values[key][0] is not None else None for key in keys],
-        'repair': [round(values[key][1], 2) if key in values and values[key][1] is not None else None for key in keys],
-        'has_data': bool(values),
-        'aggregation': aggregation,
-        'range': f'{start_date:%d.%m.%Y} — {end_date - timedelta(days=1):%d.%m.%Y}',
-        'latest': {'ktg': latest.ktg_park, 'repair': latest.in_repair,
-                   'time': latest.recorded_at.strftime('%d.%m.%Y %H:%M')} if latest else None,
+        'chart': {
+            'labels': [f'{a:%d.%m %H:%M} – {b:%d.%m %H:%M}'
+                       for a, b in zip(boundaries, boundaries[1:])],
+            'ticks': [t.strftime('%H:%M' if period == 'day' else '%d.%m')
+                      for t in boundaries[:-1]],
+            'closed': closed, 'repair': repair,
+        },
+        'range': f'{start:%d.%m.%Y %H:%M} — {now:%d.%m.%Y %H:%M}',
+        'caption': caption, 'latest': latest, 'closed': sum(closed),
+        'shifts': shifts[::-1],
+        'opened_total': sum(row['opened'] for row in shifts),
+        'closed_total': sum(row['closed'] for row in shifts),
     }
