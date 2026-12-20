@@ -10,6 +10,10 @@ SHIFT_CYCLE = (3, 2, 4, 1)
 SHIFT_ANCHOR = date(2026, 12, 20)
 
 
+def nearest_hour(timestamp):
+    return (timestamp + timedelta(minutes=30)).replace(minute=0, second=0, microsecond=0)
+
+
 def build_dashboard_metrics(snapshot, task, session, park, period, now, shift_start):
     count, hours, caption = PERIODS[period]
     step = timedelta(hours=hours)
@@ -49,18 +53,21 @@ def build_dashboard_metrics(snapshot, task, session, park, period, now, shift_st
         snapshot.recorded_at <= now).order_by(snapshot.recorded_at, snapshot.id)
     for timestamp, value in snapshots:
         repair[bucket(timestamp)] = value
-        latest = dict(value=value, time=timestamp.strftime('%d.%m %H:%M'))
+        latest = dict(value=value, time=nearest_hour(timestamp).strftime('%d.%m %H:%M'),
+                      recorded=timestamp.strftime('%d.%m %H:%M'))
 
-    boundaries = [start + i * step for i in range(count + 1)]
+    # Округление подписей не меняет фактическое окно выборки и границы смен.
+    boundaries = [nearest_hour(start) + i * step for i in range(count + 1)]
     return {
         'chart': {
             'labels': [f'{a:%d.%m %H:%M} – {b:%d.%m %H:%M}'
                        for a, b in zip(boundaries, boundaries[1:])],
-            'ticks': [t.strftime('%H:%M' if period == 'day' else '%d.%m')
-                      for t in boundaries[:-1]],
+            'ticks': [t.strftime('%d.%m %H:%M') for t in boundaries],
+            'period': period,
             'closed': closed, 'repair': repair,
         },
-        'range': f'{start:%d.%m.%Y %H:%M} — {now:%d.%m.%Y %H:%M}',
+        'range': f'{boundaries[0]:%d.%m %H:%M} — {boundaries[-1]:%d.%m %H:%M}',
+        'updated': now.strftime('%H:%M'),
         'caption': caption, 'latest': latest, 'closed': sum(closed),
         'shifts': shifts[::-1],
         'opened_total': sum(row['opened'] for row in shifts),

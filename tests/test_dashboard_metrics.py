@@ -92,3 +92,34 @@ def test_dashboard_renders_real_data_and_validates_inputs(dashboard_page):
 def test_dashboard_requires_login(dashboard_page):
     mod, _ = dashboard_page
     assert mod.application.test_client().get('/dashboard').status_code == 302
+
+
+@pytest.mark.parametrize('hour,minute,end', [
+    (9, 57, '20.12 10:00'), (10, 29, '20.12 10:00'),
+    (10, 30, '20.12 11:00'), (23, 57, '21.12 00:00'),
+])
+def test_rounded_axis_keeps_real_events(dashboard_page, hour, minute, end):
+    mod, _ = dashboard_page
+    now = datetime(2026, 12, 20, hour, minute)
+    for stamp in [now, now + timedelta(seconds=1)]:
+        mod.db.session.add(mod.Task(park='14 парк', board_number='123', description='test',
+                                    created_at=stamp, completed_at=stamp, status='completed'))
+    for period in ('day', 'week', 'month'):
+        result = metrics(mod, period, now)
+        chart = result['chart']
+        assert result['updated'] == now.strftime('%H:%M')
+        assert result['range'].endswith(end)
+        assert len(chart['ticks']) == len(chart['labels']) + 1
+        assert chart['ticks'][-1] == end and chart['labels'][-1].endswith(end)
+        assert all(t.endswith(':00') for t in chart['ticks'])
+        assert chart['closed'][-1] == result['closed'] == 1
+        assert result['shifts'][0]['date'] == '20.12.2026'
+
+
+def test_dashboard_navigation(dashboard_page):
+    _, client = dashboard_page
+    html = client.get('/dashboard').text
+    menu = html.split('aria-labelledby="infoDropdown"')[1].split('</main>')[0].split('<main')[0]
+    assert menu.count('href="/dashboard"') == 1
+    assert '<h1>14 парк</h1>' in html
+    assert html.count('id="dashReadout"') == 1

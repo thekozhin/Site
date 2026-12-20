@@ -8,48 +8,108 @@
   const data = JSON.parse(document.getElementById('dashboardChartData').textContent);
   await document.fonts?.ready;
   const series = [
-    { key: 'closed', label: 'Закрыто за интервал', color: '#00968a' },
-    { key: 'repair', label: 'Машины в ремонте', color: '#7859da' }
+    { key: 'closed', color: '#00968a', output: document.getElementById('dashClosed') },
+    { key: 'repair', color: '#7859da', output: document.getElementById('dashRepair') }
   ];
-  function dataset({ key, label, color }, mini = false) {
+  const canvas = document.getElementById('dashboardChart');
+  const interval = document.getElementById('dashInterval');
+  const last = data.labels.length;
+  // Значение интервала рисуем у его правой границы.
+  let selected = last;
+  function dataset({ key, color }, mini = false) {
+    const values = data[key];
     return {
-      label, data: data[key], borderColor: color, backgroundColor: color,
-      cubicInterpolationMode: 'monotone', spanGaps: false,
-      borderWidth: mini ? 2 : 3, pointRadius: mini ? 0 : 2, pointHoverRadius: 5
+      data: mini ? values : [null, ...values], borderColor: color, backgroundColor: color,
+      cubicInterpolationMode: 'monotone', spanGaps: false, borderWidth: mini ? 2 : 3,
+      pointRadius: mini ? 0 : [0, ...values.map((v, i) =>
+        v != null && values[i - 1] == null && values[i + 1] == null ? 3 : 0)]
     };
   }
   const common = {
-    responsive: true, maintainAspectRatio: false,
+    responsive: true, maintainAspectRatio: false, events: [],
+    plugins: { legend: { display: false }, tooltip: { enabled: false } },
     animation: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? false : { duration: 450 },
     font: { family: getComputedStyle(document.body).fontFamily }
   };
-  new Chart(document.getElementById('dashboardChart'), {
-    type: 'line',
-    data: { labels: data.labels, datasets: series.map(item => dataset(item)) },
+  const cursor = {
+    id: 'intervalCursor',
+    afterDatasetsDraw(chart) {
+      const { ctx, scales, chartArea } = chart;
+      const x = scales.x.getPixelForValue(selected);
+      ctx.save();
+      ctx.strokeStyle = '#8394ad';
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x, chartArea.top);
+      ctx.lineTo(x, chartArea.bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      series.forEach(({ color }, index) => {
+        const point = chart.getDatasetMeta(index).data[selected];
+        if (point.skip) return;
+        ctx.beginPath();
+        ctx.arc(x, point.y, 5, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = 'white';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+  };
+  const chart = new Chart(canvas, {
+    type: 'line', plugins: [cursor],
+    data: { labels: data.ticks, datasets: series.map(item => dataset(item)) },
     options: {
       ...common,
-      interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { display: false } },
       scales: {
         y: { beginAtZero: true, suggestedMax: 1, ticks: { precision: 0 }, grid: { color: '#e5ebf2' } },
         x: {
           grid: { display: false },
-          ticks: { autoSkip: false, maxRotation: 0, callback: function (value) {
-            const stride = data.labels.length === 42 ? 6 : data.labels.length === 60 ? 10 : 4;
-            return value % (this.width < 460 ? stride * 2 : stride) === 0 ? data.ticks[value] : '';
+          ticks: { autoSkip: false, maxRotation: 0, callback(value) {
+            const stride = { day: 3, week: 6, month: 10 }[data.period];
+            const narrow = this.chart.width < 520;
+            if (value !== last && value % (narrow ? stride * 2 : stride)) return null;
+            if (narrow && last - value < stride * 2 && value !== last) return null;
+            const [date, time] = data.ticks[value].split(' ');
+            if (data.period !== 'day') return [date, time];
+            return value === 0 || data.ticks[value - 1].slice(0, 5) !== date ||
+              data.ticks[Math.max(0, value - stride * (narrow ? 2 : 1))].slice(0, 5) !== date
+              ? [time, date] : time;
           } }
         }
       }
     }
   });
+  function select(index) {
+    index = Math.max(1, Math.min(last, index));
+    if (selected === index) return;
+    selected = index;
+    interval.textContent = data.labels[index - 1];
+    for (const { key, output } of series) output.textContent = data[key][index - 1] ?? '—';
+    chart.draw();
+  }
+  function inspect(event) {
+    const rect = canvas.getBoundingClientRect();
+    select(chart.scales.x.getValueForPixel((event.clientX - rect.left) * chart.width / rect.width));
+  }
+  canvas.addEventListener('pointermove', inspect);
+  canvas.addEventListener('pointerdown', inspect);
+  canvas.addEventListener('pointerleave', event => {
+    if (event.pointerType === 'mouse') select(last);
+  });
+  canvas.addEventListener('keydown', event => {
+    if (event.key === 'ArrowLeft') select(selected - 1);
+    if (event.key === 'ArrowRight') select(selected + 1);
+    if (event.key === 'End') select(last);
+    if (event.key === 'Home') select(1);
+  });
   for (const item of series) {
     new Chart(document.getElementById(item.key + 'Mini'), {
       type: 'line',
       data: { labels: data.labels, datasets: [dataset(item, true)] },
-      options: {
-        ...common, events: [], plugins: { legend: { display: false } },
-        scales: { x: { display: false }, y: { display: false, beginAtZero: true } }
-      }
+      options: { ...common, scales: { x: { display: false }, y: { display: false, beginAtZero: true } } }
     });
   }
   status.textContent = '';
