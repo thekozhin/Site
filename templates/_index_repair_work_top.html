@@ -24,6 +24,12 @@
     'Прочие работы и события': 'M12 3l10 17H2zM12 9v5m0 3h.01',
     'Тяговый привод (ТЭД)': 'M5 7h14v10H5zM2 9v6m20-6v6M5 12H2m17 0h3M9 14v-4l3 3 3-3v4'
 } %}
+{% macro edit_classification(label, group='') %}
+    <button type="button" class="repair-work-top-edit" data-label="{{ label }}" data-group="{{ group }}"
+            title="Изменить группу" aria-label="Изменить группу: {{ label }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16-1 5 5-1L20 8l-4-4L4 16zm10-10 4 4"/></svg>
+    </button>
+{% endmacro %}
 <div class="row gy-3">
     {% for title, works, unclassified in (('Сейчас в ремонте', current_top, current_unclassified), ('За текущую смену', shift_top, shift_unclassified)) %}
         <section class="col-12 col-sm-6 repair-work-top">
@@ -47,6 +53,9 @@
                                         <details>
                                             <summary>
                                                 <span class="repair-work-top-node">{{ label }}</span><strong aria-label="Заявок: {{ work_count }}">{{ work_count }}</strong>
+                                                {% if can_edit_classification and label != 'Неклассифицированные заявки' %}
+                                                    {{ edit_classification(label, group) }}
+                                                {% endif %}
                                             </summary>
                                             <ul class="repair-work-top-branch">
                                                 {% for board, descriptions in boards.items() %}
@@ -83,7 +92,10 @@
                     <h4 class="h6 mb-1">Неклассифицированные заявки ({{ unique_descriptions.items|length }})</h4>
                     <ul class="list-unstyled mb-0 text-break">
                         {% for description in unique_descriptions.items %}
-                            <li class="border-bottom py-1">{{ description }}</li>
+                            <li class="border-bottom py-1 d-flex align-items-center gap-2">
+                                <span>{{ description }}</span>
+                                {% if can_edit_classification %}{{ edit_classification(description) }}{% endif %}
+                            </li>
                         {% endfor %}
                     </ul>
                 </div>
@@ -102,3 +114,24 @@
         </form>
     </div>
 </dialog>
+
+{% if can_edit_classification %}
+    <dialog class="repair-work-top-card repair-work-top-classification" aria-labelledby="repairWorkTopEditTitle">
+        <h3 class="h5" id="repairWorkTopEditTitle">Изменить группу</h3>
+        <p class="repair-work-top-card-descriptions" data-fault-label></p>
+        <form data-url="{{ url_for('update_repair_work_classification') }}">
+            <label class="form-label" for="repairWorkTopGroup">Группа работ</label>
+            <select class="form-select mb-3" id="repairWorkTopGroup" required>
+                <option value="">Выберите группу</option>
+                {% for group in classification_groups %}
+                    <option value="{{ group }}">{{ group }}</option>
+                {% endfor %}
+            </select>
+            <p class="text-danger small" role="alert"></p>
+            <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary btn-sm">Сохранить</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-cancel>Отмена</button>
+            </div>
+        </form>
+    </dialog>
+{% endif %}

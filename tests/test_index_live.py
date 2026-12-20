@@ -206,6 +206,42 @@ def test_work_top_uses_selected_park_and_current_shift(index_client, monkeypatch
     assert 'Кондиционер' in other_park.text and 'Фара ближнего света' not in other_park.text
 
 
+def test_work_top_classification_remembers_admin_choice(index_client, monkeypatch):
+    mod, client, _ = index_client
+    url = '/index/repair-work-top'
+    save_url = url + '/classification'
+    park = {'park': '14 парк'}
+    mod.Task.query.delete()
+    mod.db.session.add(mod.Task(board_number='100', park='14 парк', status='in_repair',
+                                description='Неисправность АБС; Сбой узла X'))
+    mod.db.session.commit()
+    headers = {'X-CSRFToken': client.get('/index/csrf-token').get_json()['csrf_token']}
+
+    def save(label, group):
+        return client.post(save_url, json={'label': label, 'group': group}, headers=headers)
+
+    assert 'repair-work-top-edit' not in client.get(url, query_string=park).text
+    assert save('Неисправность АБС', 'Электрооборудование').status_code == 403
+    monkeypatch.setattr(mod, 'allowed_usernames', ['live-index'])
+    html = client.get(url, query_string=park).text
+    assert 'data-label="Неисправность АБС" data-group="Тормозная система"' in html
+    assert 'data-label="Сбой узла X" data-group=""' in html
+    assert save('Неисправность АБС', 'Электрооборудование').status_code == 200
+    assert save('Сбой узла X', 'Двигатель').status_code == 200
+    assert save('Сбой узла X', 'Несуществующая группа').status_code == 400
+
+    mod.Task.query.delete()
+    mod.db.session.add(mod.Task(board_number='101', park='14 парк', status='in_repair',
+                                description='Ошибка ABS; СБОЙ узла X.'))
+    mod.db.session.commit()
+    html = client.get(url, query_string=park).text
+    assert 'data-board="101" data-group="Электрооборудование" data-fault="Неисправность АБС"' in html
+    assert 'data-board="101" data-group="Двигатель" data-fault="СБОЙ узла X."' in html
+    assert 'Неклассифицированные заявки (' not in html
+    assert save('Сбой узла X', 'Кузов и салон').status_code == 200
+    assert 'data-board="101" data-group="Кузов и салон"' in client.get(url, query_string=park).text
+
+
 def test_work_top_groups_related_positions_once_per_request():
     from repair_work_top import GROUPS, top_repair_work
 
