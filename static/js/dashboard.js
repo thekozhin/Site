@@ -133,6 +133,9 @@
   buttons.forEach((button, index) => button.addEventListener('click', () => {
     onlyOpened = index === 1;
     buttons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    document.querySelectorAll('a.dash-arrow').forEach(link => {
+      link.hash = onlyOpened ? 'opened' : '';
+    });
     chart.setDatasetVisibility(1, !onlyOpened);
     chart.setDatasetVisibility(2, !onlyOpened);
     const width = 12 + String(Math.max(...data.opened)).length * 9;
@@ -140,6 +143,7 @@
     readout();
     chart.update('none');
   }));
+  if (location.hash === '#opened') buttons[1].click();
   readout();
   function inspect(event) {
     const rect = canvas.getBoundingClientRect();

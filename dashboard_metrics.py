@@ -19,11 +19,11 @@ def build_dashboard_metrics(snapshot, task, session, park, period, now, shift_st
     step = timedelta(hours=hours)
     start = now - count * step
     if selected_day:
-        start = datetime.combine(selected_day, datetime.min.time())
-        caption = 'Заявки и наряды по часам'
-        if selected_day == now.date():
-            count = now.hour + 1
-            caption += f' · с 00:00 до {now:%H:%M}'
+        start = datetime.combine(selected_day, shift_start.time())
+        caption = 'За смену'
+        if selected_day == shift_start.date():
+            count = (now - start) // step + 1
+            caption = f'Текущая смена · данные на {now:%H:%M}'
     end = start + count * step
     month_start = shift_start - timedelta(days=29)
     shifts = []
@@ -66,8 +66,9 @@ def build_dashboard_metrics(snapshot, task, session, park, period, now, shift_st
     # Округление подписей не меняет фактическое окно выборки и границы смен.
     boundaries = [nearest_hour(start) + i * step for i in range(count + 1)]
     labels = [f'{a:%d.%m %H:%M} – {b:%d.%m %H:%M}' for a, b in zip(boundaries, boundaries[1:])]
-    if selected_day == now.date():
+    if selected_day == shift_start.date():
         labels[-1] = f'{boundaries[-2]:%d.%m %H:%M} – {now:%H:%M}'
+    range_end = start + timedelta(days=1) if selected_day else boundaries[-1]
     peak = max(opened)
     return {
         'chart': {
@@ -77,7 +78,7 @@ def build_dashboard_metrics(snapshot, task, session, park, period, now, shift_st
             'period': period,
             'opened': opened, 'closed': closed, 'repair': repair,
         },
-        'range': f'{boundaries[0]:%d.%m %H:%M} — {boundaries[-1]:%d.%m %H:%M}',
+        'range': f'{boundaries[0]:%d.%m %H:%M} — {range_end:%d.%m %H:%M}',
         'updated': now.strftime('%H:%M'),
         'caption': caption, 'latest': latest, 'closed': sum(closed), 'opened': sum(opened),
         'shifts': shifts[::-1],

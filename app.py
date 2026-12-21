@@ -6195,24 +6195,27 @@ def dashboard():
     if park and park not in session.get('available_parks', []):
         abort(403)
     period = request.args.get('period')
-    if period not in PERIODS:
-        period = 'week'
     now = datetime.now(tz).replace(tzinfo=None)
+    shift_start, _ = repair_shift_bounds(now)
+    current_day = shift_start.date()
+    first_day = date(1900, 1, 1)
     try:
         selected_day = date.fromisoformat(request.args.get('date', ''))
     except ValueError:
         selected_day = None
-    if selected_day and date(1900, 1, 1) <= selected_day <= now.date():
+    if selected_day or period not in PERIODS:
         period = 'day'
-    else:
-        selected_day = None
+        if not selected_day or not first_day <= selected_day <= current_day:
+            selected_day = current_day
+    previous_day = selected_day - timedelta(days=1) if selected_day and selected_day > first_day else None
+    next_day = selected_day + timedelta(days=1) if selected_day and selected_day < current_day else None
     metrics = None
     if park:
-        shift_start, _ = repair_shift_bounds(now)
         metrics = build_dashboard_metrics(KtgSnapshot, Task, db.session, park, period, now,
                                           shift_start, selected_day)
     return render_template('dashboard.html', selected_park=park, period=period, metrics=metrics,
-                           selected_day=selected_day, today=now.date())
+                           selected_day=selected_day, current_day=current_day,
+                           previous_day=previous_day, next_day=next_day)
     
 # ----рассчет МГТ0223-25------------------------------------------------------------------------------------------------------------------------------
 

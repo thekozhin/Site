@@ -125,9 +125,9 @@ def test_dashboard_navigation(dashboard_page):
     assert html.count('id="dashReadout"') == 1
 
 
-def test_calendar_day_counts_creations_independently_of_closures(dashboard_page):
+def test_shift_day_counts_creations_independently_of_closures(dashboard_page):
     mod, client = dashboard_page
-    start = datetime(2025, 5, 1)
+    start = datetime(2025, 5, 1, 8)
     end = start + timedelta(days=1)
     for park, created, completed in [
         ('14 парк', start - timedelta(seconds=1), start),
@@ -158,7 +158,7 @@ def test_today_excludes_future_hours_and_preserves_shifts(dashboard_page):
                                     created_at=stamp, status='in_repair'))
     data = build_dashboard_metrics(mod.KtgSnapshot, mod.Task, mod.db.session, '14 парк', 'day',
                                    now, mod.repair_shift_bounds(now)[0], now.date())
-    assert data['chart']['opened'] == [0] * 9 + [1]
+    assert data['chart']['opened'] == [0, 1]
     assert data['opened'] == 1
     assert data['opened_total'] == 2
     for period in ('day', 'week', 'month'):
@@ -179,3 +179,39 @@ def test_peak_highlights_first_busiest_hour_and_handles_empty_days(dashboard_pag
     html = client.get('/dashboard?date=2025-05-01').text
     assert 'Пик 01.05 08:00 – 01.05 09:00 МСК · поступило 2' in html
     assert 'Только заявки' in html and 'Все показатели' in html
+
+
+def test_shift_arrows_cross_year_and_stop_at_current_shift(dashboard_page, monkeypatch):
+    mod, client = dashboard_page
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 2, 7, 59)
+
+    monkeypatch.setattr(mod, 'datetime', Clock)
+    for path in ['/dashboard', '/dashboard?date=2026-01-02']:
+        html = client.get(path).text
+        assert 'value="2026-01-01"' in html
+        assert '01.01 08:00 — 02.01 08:00 МСК' in html
+        assert 'href="/dashboard?date=2025-12-31"' in html
+        assert 'disabled aria-label="Следующая смена"' in html
+    html = client.get('/dashboard?date=2025-12-31').text
+    assert 'href="/dashboard?date=2025-12-30"' in html
+    assert 'href="/dashboard?date=2026-01-01"' in html
+    assert '31.12 08:00 — 01.01 08:00 МСК' in html
+
+
+def test_shift_after_midnight_matches_table(dashboard_page):
+    mod, _ = dashboard_page
+    now = datetime(2026, 12, 21, 7, 59)
+    start, _ = mod.repair_shift_bounds(now)
+    for stamp in [start - timedelta(seconds=1), start, now.replace(hour=0), now]:
+        mod.db.session.add(mod.Task(park='14 парк', board_number='123', description='test',
+                                    created_at=stamp, status='in_repair'))
+    data = build_dashboard_metrics(mod.KtgSnapshot, mod.Task, mod.db.session, '14 парк', 'day',
+                                   now, start, start.date())
+    assert data['opened'] == data['shifts'][0]['opened'] == 3
+    assert len(data['chart']['opened']) == 24
+    assert data['chart']['opened'][16] == 1
+    assert data['chart']['labels'][-1] == '21.12 07:00 – 07:59'
