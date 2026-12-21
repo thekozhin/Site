@@ -79,7 +79,7 @@ def test_dashboard_renders_real_data_and_validates_inputs(dashboard_page):
     assert '14 парк' in response.text
     import json, re
     chart = json.loads(re.search(r'<script id="dashboardChartData" type="application/json">(.*?)</script>', response.text)[1])
-    assert 'dashboardDate' not in response.text and 'Данные графика' not in response.text
+    assert 'dashboardDate' in response.text and 'Данные графика' not in response.text
     assert 'Заявки по сменам' in response.text and len(chart['closed']) == 24
     assert 999 not in chart['repair']
     for date_arg in ['invalid', '9999-12-31']:
@@ -123,3 +123,45 @@ def test_dashboard_navigation(dashboard_page):
     assert menu.count('href="/dashboard"') == 1
     assert '<h1>14 парк</h1>' in html
     assert html.count('id="dashReadout"') == 1
+
+
+def test_calendar_day_counts_creations_independently_of_closures(dashboard_page):
+    mod, client = dashboard_page
+    start = datetime(2025, 5, 1)
+    end = start + timedelta(days=1)
+    for park, created, completed in [
+        ('14 парк', start - timedelta(seconds=1), start),
+        ('14 парк', start, None),
+        ('14 парк', start + timedelta(minutes=1), end),
+        ('14 парк', end - timedelta(seconds=1), None),
+        ('14 парк', end, None),
+        ('1 парк', start, None),
+    ]:
+        mod.db.session.add(mod.Task(park=park, board_number='123', description='test',
+                                    created_at=created, completed_at=completed,
+                                    status='completed' if completed else 'in_repair'))
+    mod.db.session.commit()
+    html = client.get('/dashboard?date=2025-05-01').text
+    import json, re
+    chart = json.loads(re.search(r'<script id="dashboardChartData" type="application/json">(.*?)</script>', html)[1])
+    assert chart['opened'] == [2] + [0] * 22 + [1]
+    assert chart['closed'] == [1] + [0] * 23
+    assert '<strong>3</strong> за сутки' in html
+    assert 'value="2025-05-01"' in html
+
+
+def test_today_excludes_future_hours_and_preserves_shifts(dashboard_page):
+    mod, _ = dashboard_page
+    now = datetime(2026, 12, 20, 9, 57)
+    for stamp in [now - timedelta(hours=10), now, now + timedelta(seconds=1)]:
+        mod.db.session.add(mod.Task(park='14 парк', board_number='123', description='test',
+                                    created_at=stamp, status='in_repair'))
+    data = build_dashboard_metrics(mod.KtgSnapshot, mod.Task, mod.db.session, '14 парк', 'day',
+                                   now, mod.repair_shift_bounds(now)[0], now.date())
+    assert data['chart']['opened'] == [0] * 9 + [1]
+    assert data['opened'] == 1
+    assert data['opened_total'] == 2
+    for period in ('day', 'week', 'month'):
+        rolling = metrics(mod, period, now)
+        assert rolling['opened'] == sum(rolling['chart']['opened']) == 2
+        assert rolling['shifts'] == data['shifts']

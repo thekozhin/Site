@@ -8,6 +8,7 @@
   const data = JSON.parse(document.getElementById('dashboardChartData').textContent);
   await document.fonts?.ready;
   const series = [
+    { key: 'opened', color: '#d66515', output: document.getElementById('dashOpened') },
     { key: 'closed', color: '#00968a', output: document.getElementById('dashClosed') },
     { key: 'repair', color: '#7859da', output: document.getElementById('dashRepair') }
   ];
@@ -70,8 +71,8 @@
           ticks: { autoSkip: false, maxRotation: 0, callback(value) {
             const stride = { day: 3, week: 6, month: 10 }[data.period];
             const narrow = this.chart.width < 520;
-            if (value !== last && value % (narrow ? stride * 2 : stride)) return null;
-            if (narrow && last - value < stride * 2 && value !== last) return null;
+            const spacing = narrow ? stride * 2 : stride;
+            if (value && value !== last && (value % spacing || last - value < spacing / 2)) return null;
             const [date, time] = data.ticks[value].split(' ');
             if (data.period !== 'day') return [date, time];
             return value === 0 || data.ticks[value - 1].slice(0, 5) !== date ||

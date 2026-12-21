@@ -21,9 +21,12 @@
   border-radius: 18px;
   padding: 22px 26px;
 }
-.dash-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+.dash-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .dash-cards section { position: relative; }
-.dash-cards section + section { --accent: #7054cd; }
+.dash-date { margin-left: auto; gap: 9px; }
+.dash-date input { padding: 8px; border: 1px solid #ced8e5; border-radius: 10px; color: #213756; }
+.dash-cards section:first-child { --accent: #d66515; }
+.dash-cards section:last-child { --accent: #7054cd; }
 .dash-cards h2 { font-size: 17px; }
 .dash-cards h2::before {
   content: "";
@@ -50,11 +53,12 @@
   .fleet-dashboard { padding: 16px 6px; }
   .fleet-dashboard section { padding: 14px 10px; }
   .dash-cards { grid-template-columns: 1fr; gap: 0; }
+  .dash-date { margin-left: 0; }
   .dash-period a { padding: 9px 14px; }
   .fleet-dashboard :is(th,td) { padding: 9px 2px; font-size: 12px; }
   .fleet-dashboard td span { margin: 0; padding: 3px; }
 }
-@media (max-width: 950px) {
+@media (max-width: 1170px) {
   .dash-mini { display: none; }
 }
 .dash-plot canvas { cursor: crosshair; }
@@ -69,5 +73,6 @@
   border-radius: 50%;
   margin-right: 8px;
 }
+.dash-readout span:first-of-type::before { background: #d66515; }
 .dash-readout span:last-child::before { background: #7859da; }
 .dash-readout span b { margin-left: 8px; }

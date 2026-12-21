@@ -6197,12 +6197,22 @@ def dashboard():
     period = request.args.get('period')
     if period not in PERIODS:
         period = 'week'
+    now = datetime.now(tz).replace(tzinfo=None)
+    try:
+        selected_day = date.fromisoformat(request.args.get('date', ''))
+    except ValueError:
+        selected_day = None
+    if selected_day and date(1900, 1, 1) <= selected_day <= now.date():
+        period = 'day'
+    else:
+        selected_day = None
     metrics = None
     if park:
-        now = datetime.now(tz).replace(tzinfo=None)
         shift_start, _ = repair_shift_bounds(now)
-        metrics = build_dashboard_metrics(KtgSnapshot, Task, db.session, park, period, now, shift_start)
-    return render_template('dashboard.html', selected_park=park, period=period, metrics=metrics)
+        metrics = build_dashboard_metrics(KtgSnapshot, Task, db.session, park, period, now,
+                                          shift_start, selected_day)
+    return render_template('dashboard.html', selected_park=park, period=period, metrics=metrics,
+                           selected_day=selected_day, today=now.date())
     
 # ----рассчет МГТ0223-25------------------------------------------------------------------------------------------------------------------------------
 
