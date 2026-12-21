@@ -42,3 +42,21 @@ def test_selected_station_filters_vehicle_tabs_and_archive(app_ctx, station):
     response = client.get('/get_vehicles?park=14+парк')
     assert {vehicle['bort'] for vehicle in response.json['vehicles']} == {'210001', '220001'}
     assert mod.detect_to_park(f'Площадка {station}') == station
+
+
+def test_nagornaya_vehicle_import():
+    from io import BytesIO
+
+    from openpyxl import Workbook
+    from vehicle_excel_sync import read_vehicle_rows
+
+    book = Workbook()
+    book.active.append(['Гос. номер', 'Гаражный номер', 'Год выпуска', 'VIN', 'Площадка',
+                        'Дата и номер договора СО', 'Общий пробег', 'Модель'])
+    vin = 'A1234567890123456'
+    book.active.append(['', '280001', 2025, vin, 'Площадка 28 Нагорная (Электролитный пр-д, д.4)',
+                        '222150', 100, 'ЛиАЗ'])
+    stream = BytesIO()
+    book.save(stream)
+    stream.seek(0)
+    assert read_vehicle_rows(stream, {'Нагорная'})[vin]['location'] == 'Нагорная'

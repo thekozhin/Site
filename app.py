@@ -51,7 +51,7 @@ from zoneinfo import ZoneInfo
 from yandex_mail import MAIL_TASK_AUTHOR, MailError, YandexRequests
 from task_import_matching import active_repairs_for_board
 from repair_work_top import GROUPS, classification_key, top_repair_work
-from vehicle_excel_sync import ELECTRIC_CONTRACTS, PARK_BY_SITE, read_vehicle_rows
+from vehicle_excel_sync import ELECTRIC_CONTRACTS, PARK_BY_SITE, park_from_site, read_vehicle_rows
 from repair_plan import fetch_repair_plans, read_repair_plans, save_repair_plans
 
 
@@ -249,7 +249,8 @@ def finish_http_load_measurement(response):
 
 
 # Список админов
-allowed_usernames = ['admin', 'plotnikovmi', 'orlovsv','korolevbs','bezzemelnayaay','morozovva','kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps']
+NAGORNAYA_ADMINS = ('shmelevav', 'novozhilovvv', 'saveleviv')
+allowed_usernames = ['admin', 'plotnikovmi', 'orlovsv','korolevbs','bezzemelnayaay','morozovva','kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps', *NAGORNAYA_ADMINS]
 
 # Настройка подключения к базе данных.
 # Если задан DATABASE_URL (например, локальный SQLite для тестов) - используем его.
@@ -386,6 +387,7 @@ STATION_PHONES = {
     "14 парк": "8(915)370-30-14",
     "Красная Пахра": "8(915)358-54-34",
     "18 парк": "8(916)330-29-46",
+    "Нагорная": "+7(915)370-05-47",
     "Нагатино": "8(916)340-05-31",
 }
 
@@ -395,6 +397,7 @@ EVACUATION_ADDRESSES = {
     "14 парк": "г. Москва, Малая Очаковская улица, 8с1",
     "Красная Пахра": "г. Москва, район Троицк, квартал № 92, 1с2",
     "18 парк": "г. Москва, Новоясеневский проспект, 4с2",
+    "Нагорная": "г. Москва, Электролитный проезд, д. 4",
     "Нагатино": "г. Москва, Нагатинская улица, 4Ас2",
 }
 
@@ -405,7 +408,7 @@ ELCAR1440_CONTRACTS = (
 )
 
 # Графи ТО редактировать
-ALLOWED_USERS = ['plotnikovmi', 'admin', 'kulebakinin', 'korolevbs', 'bezzemelnayaay', 'morozovva','kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps']
+ALLOWED_USERS = ['plotnikovmi', 'admin', 'kulebakinin', 'korolevbs', 'bezzemelnayaay', 'morozovva','kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps', *NAGORNAYA_ADMINS]
 
 TELEGRAM_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')  # токен берём из окружения (.env)
 
@@ -1029,6 +1032,7 @@ def upload_elbuses():
                 continue
 
             location = str(row[col_location - 1] or '').strip()
+            location = park_from_site(location) or location
             bort = str(row[col_bort - 1] or '').strip()
             if not bort:
                 continue

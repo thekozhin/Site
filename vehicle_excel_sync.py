@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 
 PARK_BY_SITE = {
     '26': '1 парк', '27': 'Красная Пахра', '25': '14 парк',
+    '28': 'Нагорная',
     '21': 'Нагатино', '22': 'Нагатино', '24': '18 парк',
 }
 BUS_CONTRACTS = ('216644', '222150', 'МГТ0105-21', 'МГТ0223-25')
@@ -38,6 +39,11 @@ def _integer(value):
     raise ValueError('Некорректное число')
 
 
+def park_from_site(location):
+    site = re.search(r'\bплощадка\s+(\d+)\b', _text(location), re.I)
+    return PARK_BY_SITE.get(site[1]) if site else None
+
+
 def read_vehicle_rows(stream, parks):
     workbook = load_workbook(stream, read_only=True, data_only=True)
     records = {}
@@ -54,8 +60,7 @@ def read_vehicle_rows(stream, parks):
                     continue
                 try:
                     values = {field: row[index] for field, index in columns.items()}
-                    site = re.search(r'\bплощадка\s+(\d+)\b', _text(values['location']), re.I)
-                    park = PARK_BY_SITE.get(site[1]) if site else None
+                    park = park_from_site(values['location'])
                     if park not in parks:
                         continue
                     text = _text(values['contract']).upper()
