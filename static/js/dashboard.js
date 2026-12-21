@@ -19,7 +19,18 @@ function renderDashboardCharts() {
   const mode = document.querySelector('.dash-mode');
   const initial = data.peak ?? last;
   let selected = initial;
-  let onlyOpened = false;
+  let onlyOpened = location.hash === '#opened';
+  const buttons = mode.querySelectorAll('button');
+
+  function syncMode() {
+    buttons.forEach((button, index) => button.setAttribute('aria-pressed', String((index === 1) === onlyOpened)));
+    document.querySelectorAll('a.dash-arrow').forEach(link => {
+      link.hash = onlyOpened ? 'opened' : '';
+    });
+    const width = 12 + String(Math.max(...data.opened)).length * 9;
+    canvas.parentElement.style.minWidth = onlyOpened ? (width * data.opened.length + 45) + 'px' : '';
+  }
+  syncMode();
 
   function dataset({ key, color }, mini = false) {
     const values = data[key];
@@ -30,7 +41,7 @@ function renderDashboardCharts() {
       };
     }
     return {
-      type: 'line', data: values, borderColor: color, backgroundColor: color,
+      type: 'line', hidden: !mini && onlyOpened, data: values, borderColor: color, backgroundColor: color,
       cubicInterpolationMode: 'monotone', spanGaps: false, borderWidth: mini ? 2 : 3,
       pointRadius: mini ? 0 : values.map((v, i) =>
         v != null && values[i - 1] == null && values[i + 1] == null ? 3 : 0)
@@ -92,6 +103,8 @@ function renderDashboardCharts() {
     data: { labels: data.labels, datasets: series.map(item => dataset(item)) },
     options: {
       ...common,
+      // Бар и числовая подпись должны сразу соответствовать одной шкале.
+      animation: false,
       layout: { padding: { top: 22 } },
       scales: {
         y: { beginAtZero: true, suggestedMax: 1, ticks: { precision: 0 }, grid: { color: '#e5ebf2' } },
@@ -128,21 +141,14 @@ function renderDashboardCharts() {
     chart.draw();
   }
   mode.hidden = false;
-  const buttons = mode.querySelectorAll('button');
   buttons.forEach((button, index) => button.addEventListener('click', () => {
     onlyOpened = index === 1;
-    buttons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-    document.querySelectorAll('a.dash-arrow').forEach(link => {
-      link.hash = onlyOpened ? 'opened' : '';
-    });
+    syncMode();
     chart.setDatasetVisibility(1, !onlyOpened);
     chart.setDatasetVisibility(2, !onlyOpened);
-    const width = 12 + String(Math.max(...data.opened)).length * 9;
-    canvas.parentElement.style.minWidth = onlyOpened ? (width * data.opened.length + 45) + 'px' : '';
     readout();
     chart.update('none');
   }));
-  if (location.hash === '#opened') buttons[1].click();
   readout();
   function inspect(event) {
     const rect = canvas.getBoundingClientRect();
