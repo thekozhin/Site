@@ -1,9 +1,12 @@
 from datetime import datetime
 
+import pytest
 
-def test_selected_nagatino_filters_vehicle_tabs_and_archive(app_ctx):
+
+@pytest.mark.parametrize('station', ['Нагатино', 'Нагорная'])
+def test_selected_station_filters_vehicle_tabs_and_archive(app_ctx, station):
     mod = app_ctx
-    parks = ['Нагатино', '14 парк']
+    parks = [station, '14 парк']
     user = mod.User(username='admin', password='unused', company='Сетранс', allowed_parks=parks)
     mod.db.session.add_all([
         user,
@@ -38,4 +41,4 @@ def test_selected_nagatino_filters_vehicle_tabs_and_archive(app_ctx):
 
     response = client.get('/get_vehicles?park=14+парк')
     assert {vehicle['bort'] for vehicle in response.json['vehicles']} == {'210001', '220001'}
-    assert mod.detect_to_park('Площадка Нагатино') == 'Нагатино'
+    assert mod.detect_to_park(f'Площадка {station}') == station

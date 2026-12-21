@@ -294,6 +294,10 @@ PARK_TO_LOCATION = {
         "bus": "Ясенево автобусы",
         "elbus": None  # Предполагается, нет электробусов
     },
+    "Нагорная": {
+        "bus": "Нагорная автобусы",
+        "elbus": None,
+    },
     "Нагатино": {
         "bus": "Нагатино автобусы",
         "elbus":  None  # Предполагается, нет электробусов
@@ -363,6 +367,7 @@ PARK_NAME = {
     'Красная Пахра': "Красная Пахра",
     '18 парк': "Ясенево",
     'Нагатино': 'Нагатино',
+    'Нагорная': 'Нагорная',
 }
 
 # для объяденения парков
@@ -372,6 +377,7 @@ PARK_GROUPS = {
     'Красная Пахра': ['Красная Пахра', '18 парк'],
     '18 парк': ['Красная Пахра', '18 парк'],
     'Нагатино': ['Нагатино'],
+    'Нагорная': ['Нагорная'],
 }
 
 # Телефоны СТО по паркам
@@ -929,7 +935,7 @@ def electrobuses():
     selected_park = session.get('selected_park')
 
     # Парк из фильтра в URL (?park=...)
-    park_filter = 'Нагатино' if selected_park == 'Нагатино' else request.args.get('park')
+    park_filter = selected_park if selected_park in ('Нагатино', 'Нагорная') else request.args.get('park')
 
     query = Elcar.query
 
@@ -1305,7 +1311,7 @@ def buses():
     selected_park = session.get('selected_park')
 
     # Парк из фильтра в URL (?park=...)
-    park_filter = 'Нагатино' if selected_park == 'Нагатино' else request.args.get('park', 'all')
+    park_filter = selected_park if selected_park in ('Нагатино', 'Нагорная') else request.args.get('park', 'all')
 
     query = Car.query
 
@@ -1905,7 +1911,7 @@ def about():
     if not available_parks:
         return render_template('about.html', tasks=[], pagination=None, search_term=search_term)
 
-    archive_parks = [selected_park] if selected_park == 'Нагатино' else (
+    archive_parks = [selected_park] if selected_park in ('Нагатино', 'Нагорная') else (
         available_parks if search_term or not selected_park else [selected_park]
     )
     query = Task.query.filter(Task.status == 'completed', Task.park.in_(archive_parks))
@@ -1952,7 +1958,7 @@ def about():
         legacy_boards = set()
         for model in (Car, Elcar):
             vehicles = model.query.with_entities(model.bort, model.vin, model.location).filter(
-                model.location.in_(archive_parks if selected_park == 'Нагатино' else available_parks),
+                model.location.in_(archive_parks if selected_park in ('Нагатино', 'Нагорная') else available_parks),
                 db.or_(
                     model.bort.ilike(board_search),
                     model.vin.ilike(vehicle_search),
@@ -4588,7 +4594,7 @@ def get_vehicles():
     """Ищет транспорт для эвакуации с учётом доступных парков и объединённых площадок."""
     query = request.args.get('q', '')
     selected_park = session.get('selected_park', '')
-    if selected_park != 'Нагатино':
+    if selected_park not in ('Нагатино', 'Нагорная'):
         selected_park = request.args.get('park', selected_park)
     available_parks = session.get('available_parks', [])
 
@@ -4822,6 +4828,8 @@ def detect_to_park(value):
     if not text:
         return None
 
+    if 'нагорная' in text:
+        return 'Нагорная'
     if 'нагатино' in text:
         return 'Нагатино'
 

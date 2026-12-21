@@ -6,7 +6,7 @@
 {% endmacro %}
 
 {% if current_user.is_authenticated and current_user.company == 'Сетранс' %}
-    {% set park_filter = selected_park if selected_park == 'Нагатино' else (request.args.get('park') or ((selected_park if electric else 'all') or 'all')) %}
+    {% set park_filter = selected_park if selected_park in ['Нагатино', 'Нагорная'] else (request.args.get('park') or ((selected_park if electric else 'all') or 'all')) %}
     <section class="journal-page">
         <header class="journal-toolbar vehicle-toolbar">
             <h1 class="section-title">{{ 'Электробусы' if electric else 'Автобусы' }}</h1>
@@ -15,10 +15,10 @@
                     <input type="hidden" name="sort_by" value="{{ sort_by }}">
                     <input type="hidden" name="order" value="{{ order }}">
                     <select name="park" class="form-select form-select-sm vehicle-park-select" aria-label="Парк" onchange="this.form.submit()">
-                        {% if selected_park != 'Нагатино' %}
+                        {% if selected_park not in ['Нагатино', 'Нагорная'] %}
                         <option value="all" {{ 'selected' if park_filter == 'all' else '' }}>Все парки</option>
                         {% endif %}
-                        {% for park in (['Нагатино'] if selected_park == 'Нагатино' else ['1 парк', '14 парк', '18 парк', 'Красная Пахра', 'Нагатино']) %}
+                        {% for park in ([selected_park] if selected_park in ['Нагатино', 'Нагорная'] else ['1 парк', '14 парк', '18 парк', 'Красная Пахра', 'Нагатино', 'Нагорная']) %}
                             <option value="{{ park }}" {{ 'selected' if park_filter == park else '' }}>{{ park }}</option>
                         {% endfor %}
                     </select>
