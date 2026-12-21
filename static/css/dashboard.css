@@ -94,3 +94,24 @@
 }
 .dash-readout span:first-of-type::before,
 .dash-cards section:first-child h2::before { border-radius: 3px; }
+.dash-chart-row { display: flex; align-items: center; gap: 8px; }
+.dash-chart-row .dash-scroll { flex: 1; min-width: 0; }
+.dash-arrow {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  height: 44px;
+  border: 1px solid #d5dfec;
+  border-radius: 12px;
+  background: #f2f6fb;
+  color: #213756;
+  text-decoration: none;
+  font: 30px/1 Arial, sans-serif;
+}
+a.dash-arrow:hover, .dash-arrow:focus-visible { background: #213756; color: white; }
+.dash-arrow:disabled { opacity: .4; }
+@media (max-width: 760px) {
+  .dash-chart-row { gap: 2px; }
+  .dash-arrow { flex-basis: 32px; }
+  .dash-date { flex-wrap: wrap; }
+}
