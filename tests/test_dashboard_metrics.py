@@ -165,3 +165,17 @@ def test_today_excludes_future_hours_and_preserves_shifts(dashboard_page):
         rolling = metrics(mod, period, now)
         assert rolling['opened'] == sum(rolling['chart']['opened']) == 2
         assert rolling['shifts'] == data['shifts']
+
+
+def test_peak_highlights_first_busiest_hour_and_handles_empty_days(dashboard_page):
+    mod, client = dashboard_page
+    now = datetime(2026, 12, 20, 15)
+    assert metrics(mod, 'day', now)['chart']['peak'] is None
+    assert 'За период заявок не поступало' in client.get('/dashboard?date=2025-05-01').text
+    for hour in (2, 8, 8, 11, 11):
+        mod.db.session.add(mod.Task(park='14 парк', board_number='123', description='test',
+                                    created_at=datetime(2025, 5, 1, hour), status='in_repair'))
+    mod.db.session.commit()
+    html = client.get('/dashboard?date=2025-05-01').text
+    assert 'Пик 01.05 08:00 – 01.05 09:00 МСК · поступило 2' in html
+    assert 'Только заявки' in html and 'Все показатели' in html

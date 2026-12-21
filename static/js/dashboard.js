@@ -14,16 +14,27 @@
   ];
   const canvas = document.getElementById('dashboardChart');
   const interval = document.getElementById('dashInterval');
-  const last = data.labels.length;
-  // Значение интервала рисуем у его правой границы.
-  let selected = last;
+  const last = data.labels.length - 1;
+  const total = data.opened.reduce((sum, value) => sum + value, 0);
+  const share = document.getElementById('dashShare');
+  const mode = document.querySelector('.dash-mode');
+  const initial = data.peak ?? last;
+  let selected = initial;
+  let onlyOpened = false;
+
   function dataset({ key, color }, mini = false) {
     const values = data[key];
+    if (key === 'opened') {
+      return {
+        type: 'bar', order: 1, data: values, backgroundColor: mini ? '#f59146' : '#ffbe82',
+        borderRadius: mini ? 1 : 5, maxBarThickness: mini ? 5 : 40, barPercentage: 0.82
+      };
+    }
     return {
-      data: mini ? values : [null, ...values], borderColor: color, backgroundColor: color,
+      type: 'line', data: values, borderColor: color, backgroundColor: color,
       cubicInterpolationMode: 'monotone', spanGaps: false, borderWidth: mini ? 2 : 3,
-      pointRadius: mini ? 0 : [0, ...values.map((v, i) =>
-        v != null && values[i - 1] == null && values[i + 1] == null ? 3 : 0)]
+      pointRadius: mini ? 0 : values.map((v, i) =>
+        v != null && values[i - 1] == null && values[i + 1] == null ? 3 : 0)
     };
   }
   const common = {
@@ -34,22 +45,40 @@
   };
   const cursor = {
     id: 'intervalCursor',
-    afterDatasetsDraw(chart) {
-      const { ctx, scales, chartArea } = chart;
-      const x = scales.x.getPixelForValue(selected);
+    beforeDatasetsDraw(chart) {
+      const { ctx, chartArea } = chart;
+      const bars = chart.getDatasetMeta(0).data;
+      const bar = bars[selected];
+      const width = Math.min(60, chartArea.width / bars.length);
       ctx.save();
-      ctx.strokeStyle = '#8394ad';
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(x, chartArea.top);
-      ctx.lineTo(x, chartArea.bottom);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.fillStyle = '#fff4e7';
+      ctx.fillRect(bar.x - width / 2, chartArea.top, width, chartArea.height);
+      ctx.restore();
+      // Chart.js may share options across bars. Copy before highlighting one.
+      bars.forEach((item, i) => {
+        item.options = { ...item.options, backgroundColor: i === selected ? '#f58429' : '#ffbe82' };
+      });
+    },
+    afterDatasetsDraw(chart) {
+      const { ctx } = chart;
+      const bars = chart.getDatasetMeta(0).data;
+      ctx.save();
+      ctx.font = '600 13px ' + common.font.family;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ad4700';
+      ctx.strokeStyle = 'white';
+      ctx.lineWidth = 4;
+      bars.forEach((bar, i) => {
+        if (!onlyOpened && i !== selected) return;
+        ctx.strokeText(data.opened[i], bar.x, bar.y - 9);
+        ctx.fillText(data.opened[i], bar.x, bar.y - 9);
+      });
       series.forEach(({ color }, index) => {
+        if (!index || onlyOpened) return;
         const point = chart.getDatasetMeta(index).data[selected];
         if (point.skip) return;
         ctx.beginPath();
-        ctx.arc(x, point.y, 5, 0, Math.PI * 2);
+        ctx.arc(point.x, point.y, 5, 0, Math.PI * 2);
         ctx.fillStyle = color;
         ctx.fill();
         ctx.strokeStyle = 'white';
@@ -61,36 +90,57 @@
   };
   const chart = new Chart(canvas, {
     type: 'line', plugins: [cursor],
-    data: { labels: data.ticks, datasets: series.map(item => dataset(item)) },
+    data: { labels: data.labels, datasets: series.map(item => dataset(item)) },
     options: {
       ...common,
+      layout: { padding: { top: 22 } },
       scales: {
         y: { beginAtZero: true, suggestedMax: 1, ticks: { precision: 0 }, grid: { color: '#e5ebf2' } },
         x: {
-          grid: { display: false },
+          offset: true, grid: { display: false },
           ticks: { autoSkip: false, maxRotation: 0, callback(value) {
-            const stride = { day: 3, week: 6, month: 10 }[data.period];
-            const narrow = this.chart.width < 520;
-            const spacing = narrow ? stride * 2 : stride;
-            if (value && value !== last && (value % spacing || last - value < spacing / 2)) return null;
+            const spacing = data.period === 'day'
+              ? Math.max(1, Math.ceil(data.labels.length * 44 / this.chart.width))
+              : (data.period === 'week' ? 6 : 10) * (this.chart.width < 520 ? 2 : 1);
+            if (value % spacing) return null;
             const [date, time] = data.ticks[value].split(' ');
             if (data.period !== 'day') return [date, time];
-            return value === 0 || data.ticks[value - 1].slice(0, 5) !== date ||
-              data.ticks[Math.max(0, value - stride * (narrow ? 2 : 1))].slice(0, 5) !== date
-              ? [time, date] : time;
+            return !value || data.ticks[value - spacing].slice(0, 5) !== date ? [time, date] : time;
           } }
         }
       }
     }
   });
+  function readout() {
+    interval.textContent = data.labels[selected];
+    for (const { key, output } of series) {
+      output.textContent = data[key][selected] ?? '—';
+      output.parentElement.hidden = onlyOpened && key !== 'opened';
+    }
+    share.hidden = !onlyOpened;
+    share.textContent = total ? 'Доля за период ' +
+      (data.opened[selected] / total).toLocaleString('ru-RU', { style: 'percent', maximumFractionDigits: 1 }) : '';
+  }
   function select(index) {
-    index = Math.max(1, Math.min(last, index));
+    index = Math.max(0, Math.min(last, index));
     if (selected === index) return;
     selected = index;
-    interval.textContent = data.labels[index - 1];
-    for (const { key, output } of series) output.textContent = data[key][index - 1] ?? '—';
+    readout();
     chart.draw();
   }
+  mode.hidden = false;
+  const buttons = mode.querySelectorAll('button');
+  buttons.forEach((button, index) => button.addEventListener('click', () => {
+    onlyOpened = index === 1;
+    buttons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    chart.setDatasetVisibility(1, !onlyOpened);
+    chart.setDatasetVisibility(2, !onlyOpened);
+    const width = 12 + String(Math.max(...data.opened)).length * 9;
+    canvas.parentElement.style.minWidth = onlyOpened ? (width * data.opened.length + 45) + 'px' : '';
+    readout();
+    chart.update('none');
+  }));
+  readout();
   function inspect(event) {
     const rect = canvas.getBoundingClientRect();
     select(chart.scales.x.getValueForPixel((event.clientX - rect.left) * chart.width / rect.width));
@@ -98,13 +148,13 @@
   canvas.addEventListener('pointermove', inspect);
   canvas.addEventListener('pointerdown', inspect);
   canvas.addEventListener('pointerleave', event => {
-    if (event.pointerType === 'mouse') select(last);
+    if (event.pointerType === 'mouse') select(initial);
   });
   canvas.addEventListener('keydown', event => {
     if (event.key === 'ArrowLeft') select(selected - 1);
     if (event.key === 'ArrowRight') select(selected + 1);
     if (event.key === 'End') select(last);
-    if (event.key === 'Home') select(1);
+    if (event.key === 'Home') select(0);
   });
   for (const item of series) {
     new Chart(document.getElementById(item.key + 'Mini'), {

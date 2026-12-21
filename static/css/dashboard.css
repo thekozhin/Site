@@ -76,3 +76,21 @@
 .dash-readout span:first-of-type::before { background: #d66515; }
 .dash-readout span:last-child::before { background: #7859da; }
 .dash-readout span b { margin-left: 8px; }
+.dash-peak { margin-top: 6px; color: #98500e; font-weight: 550; }
+.dash-scroll { overflow-x: auto; }
+.dash-mode { margin-bottom: 6px; }
+.dash-mode button {
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 9px;
+  color: #485974;
+  background: transparent;
+  font: inherit;
+}
+.dash-mode button[aria-pressed="true"] {
+  background: white;
+  color: #192942;
+  box-shadow: 0 1px 4px #1f375125;
+}
+.dash-readout span:first-of-type::before,
+.dash-cards section:first-child h2::before { border-radius: 3px; }

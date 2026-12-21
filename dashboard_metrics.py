@@ -68,8 +68,10 @@ def build_dashboard_metrics(snapshot, task, session, park, period, now, shift_st
     labels = [f'{a:%d.%m %H:%M} – {b:%d.%m %H:%M}' for a, b in zip(boundaries, boundaries[1:])]
     if selected_day == now.date():
         labels[-1] = f'{boundaries[-2]:%d.%m %H:%M} – {now:%H:%M}'
+    peak = max(opened)
     return {
         'chart': {
+            'peak': opened.index(peak) if peak else None,
             'labels': labels,
             'ticks': [t.strftime('%d.%m %H:%M') for t in boundaries],
             'period': period,

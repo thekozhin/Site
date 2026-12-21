@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Наряды и ремонт{% endblock %}
 {% block body %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='opened-1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='bars-1') }}">
 <div class="fleet-dashboard">
   <div class="dash-row">
     <h1>{{ selected_park or 'Выберите парк в верхнем меню' }}</h1>
@@ -39,14 +39,31 @@
   </div>
   <section>
     <div class="dash-row">
-      <div><h2>{{ selected_day.strftime('%d.%m.%Y') if selected_day else metrics.range }} МСК</h2>{{ metrics.caption }}</div>
-      <span>Обновлено в {{ metrics.updated }} МСК</span>
+      <div>
+        <h2>Поступление заявок{% if period == 'day' %} по часам{% endif %}</h2>
+        {{ selected_day.strftime('%d.%m.%Y') if selected_day else metrics.range }} МСК · {{ metrics.caption }}
+        <div class="dash-peak">
+          {% if metrics.chart.peak is not none %}
+            Пик {{ metrics.chart.labels[metrics.chart.peak] }} МСК · поступило {{ metrics.chart.opened[metrics.chart.peak] }}
+          {% else %}
+            За период заявок не поступало
+          {% endif %}
+        </div>
+      </div>
+      <div>
+        <div class="dash-period dash-mode" role="group" aria-label="Показатели графика" hidden>
+          <button type="button" aria-pressed="true">Все показатели</button>
+          <button type="button" aria-pressed="false">Только заявки</button>
+        </div>
+        <small>Обновлено в {{ metrics.updated }} МСК</small>
+      </div>
     </div>
     <div id="dashboardChartStatus" role="status">Загрузка графика…</div>
-    <div class="dash-plot"><canvas id="dashboardChart" tabindex="0" role="img" aria-describedby="dashReadout" aria-label="Поступившие заявки, закрытые наряды за интервал и машины в ремонте по последнему снимку интервала"></canvas></div>
+    <div class="dash-scroll"><div class="dash-plot"><canvas id="dashboardChart" tabindex="0" role="img" aria-describedby="dashReadout" aria-label="Поступившие заявки, закрытые наряды за интервал и машины в ремонте по последнему снимку интервала"></canvas></div></div>
     <div class="dash-row dash-readout" id="dashReadout">
       <b id="dashInterval">{{ metrics.chart.labels[-1] }}</b>
       <span>Поступило заявок <b id="dashOpened">{{ metrics.chart.opened[-1] }}</b></span>
+      <b id="dashShare" hidden></b>
       <span>Закрыто нарядов <b id="dashClosed">{{ metrics.chart.closed[-1] }}</b></span>
       <span>Машины в ремонте <b id="dashRepair">{{ metrics.chart.repair[-1] if metrics.chart.repair[-1] is not none else '—' }}</b></span>
     </div>
@@ -71,7 +88,7 @@
   </section>
   <script id="dashboardChartData" type="application/json">{{ metrics.chart|tojson }}</script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
-  <script src="{{ url_for('static', filename='js/dashboard.js', v='opened-1') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/dashboard.js', v='bars-1') }}" defer></script>
   {% endif %}
 </div>
 {% endblock %}
