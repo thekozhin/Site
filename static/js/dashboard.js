@@ -1,4 +1,4 @@
-(async () => {
+function renderDashboardCharts() {
   const status = document.getElementById('dashboardChartStatus');
   if (typeof Chart === 'undefined') {
     status.textContent = 'Не удалось загрузить график.';
@@ -6,7 +6,6 @@
     return;
   }
   const data = JSON.parse(document.getElementById('dashboardChartData').textContent);
-  await document.fonts?.ready;
   const series = [
     { key: 'opened', color: '#d66515', output: document.getElementById('dashOpened') },
     { key: 'closed', color: '#00968a', output: document.getElementById('dashClosed') },
@@ -20,7 +19,18 @@
   const mode = document.querySelector('.dash-mode');
   const initial = data.peak ?? last;
   let selected = initial;
-  let onlyOpened = false;
+  let onlyOpened = location.hash === '#opened';
+  const buttons = mode.querySelectorAll('button');
+
+  function syncMode() {
+    buttons.forEach((button, index) => button.setAttribute('aria-pressed', String((index === 1) === onlyOpened)));
+    document.querySelectorAll('a.dash-arrow').forEach(link => {
+      link.hash = onlyOpened ? 'opened' : '';
+    });
+    const width = 12 + String(Math.max(...data.opened)).length * 9;
+    canvas.parentElement.style.minWidth = onlyOpened ? (width * data.opened.length + 45) + 'px' : '';
+  }
+  syncMode();
 
   function dataset({ key, color }, mini = false) {
     const values = data[key];
@@ -31,7 +41,7 @@
       };
     }
     return {
-      type: 'line', data: values, borderColor: color, backgroundColor: color,
+      type: 'line', hidden: !mini && onlyOpened, data: values, borderColor: color, backgroundColor: color,
       cubicInterpolationMode: 'monotone', spanGaps: false, borderWidth: mini ? 2 : 3,
       pointRadius: mini ? 0 : values.map((v, i) =>
         v != null && values[i - 1] == null && values[i + 1] == null ? 3 : 0)
@@ -93,6 +103,8 @@
     data: { labels: data.labels, datasets: series.map(item => dataset(item)) },
     options: {
       ...common,
+      // Бар и числовая подпись должны сразу соответствовать одной шкале.
+      animation: false,
       layout: { padding: { top: 22 } },
       scales: {
         y: { beginAtZero: true, suggestedMax: 1, ticks: { precision: 0 }, grid: { color: '#e5ebf2' } },
@@ -129,21 +141,14 @@
     chart.draw();
   }
   mode.hidden = false;
-  const buttons = mode.querySelectorAll('button');
   buttons.forEach((button, index) => button.addEventListener('click', () => {
     onlyOpened = index === 1;
-    buttons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-    document.querySelectorAll('a.dash-arrow').forEach(link => {
-      link.hash = onlyOpened ? 'opened' : '';
-    });
+    syncMode();
     chart.setDatasetVisibility(1, !onlyOpened);
     chart.setDatasetVisibility(2, !onlyOpened);
-    const width = 12 + String(Math.max(...data.opened)).length * 9;
-    canvas.parentElement.style.minWidth = onlyOpened ? (width * data.opened.length + 45) + 'px' : '';
     readout();
     chart.update('none');
   }));
-  if (location.hash === '#opened') buttons[1].click();
   readout();
   function inspect(event) {
     const rect = canvas.getBoundingClientRect();
@@ -168,4 +173,57 @@
     });
   }
   status.textContent = '';
+}
+
+(async () => {
+  const dashboard = document.querySelector('.fleet-dashboard');
+  await document.fonts?.ready;
+  renderDashboardCharts();
+
+  let pending;
+  async function changeShift(url, link) {
+    pending?.abort();
+    const controller = new AbortController();
+    pending = controller;
+    dashboard.setAttribute('aria-busy', 'true');
+    try {
+      const response = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+      if (!response.ok || response.redirected) throw new Error('Dashboard unavailable');
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const next = page.querySelector('.fleet-dashboard');
+      if (!next?.querySelector('#dashboardChartData')) throw new Error('Missing chart');
+      if (controller.signal.aborted) return;
+
+      // Keep the graph at the same viewport position even if the header wraps.
+      const top = dashboard.querySelector('.dash-chart-row').getBoundingClientRect().top;
+      const left = dashboard.querySelector('.dash-scroll').scrollLeft;
+      const focused = link && document.activeElement === link;
+      const direction = link?.getAttribute('aria-label');
+      if (link) history.pushState(null, '', url);
+      dashboard.querySelectorAll('canvas').forEach(canvas => window.Chart?.getChart(canvas)?.destroy());
+      next.querySelectorAll('script[src]').forEach(script => script.remove());
+      dashboard.replaceChildren(...next.childNodes);
+      renderDashboardCharts();
+      const row = dashboard.querySelector('.dash-chart-row');
+      dashboard.querySelector('.dash-scroll').scrollLeft = left;
+      window.scrollBy({ top: row.getBoundingClientRect().top - top, behavior: 'instant' });
+      if (focused) {
+        const arrow = row.querySelector('a[aria-label="' + direction + '"]') || row.querySelector('a');
+        arrow?.focus({ preventScroll: true });
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) location.assign(url);
+    } finally {
+      if (pending === controller) dashboard.removeAttribute('aria-busy');
+    }
+  }
+
+  dashboard.addEventListener('click', event => {
+    const link = event.target.closest('a.dash-arrow');
+    if (!link || event.defaultPrevented || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    changeShift(link.href, link);
+  });
+  window.addEventListener('popstate', () => changeShift(location.href));
 })();
