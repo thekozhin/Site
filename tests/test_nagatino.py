@@ -46,6 +46,7 @@ def test_selected_station_filters_vehicle_tabs_and_archive(app_ctx, station):
 
 @pytest.mark.parametrize('source, expected', [
     ('222150', '222150'),
+    ('0173200001419001670   от 30.01.2020', '1670'),
     ('МГТ 0173200001419001670 от 30.01.2020', '1670'),
     ('1670', '1670'),
 ])
