@@ -32,7 +32,9 @@ from flask import render_template, request, redirect, url_for, flash
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from incontrol import IncontrolIntegration, paused_closure_services
+import eto as eto_service
+from incontrol import (IncontrolIntegration, paused_closure_services, PARK_TO_ORG,
+                       PersonalAccountError, RejectionError, RejectionFlow, ensure_session)
 import openpyxl
 from openpyxl import Workbook
 from sqlalchemy import JSON
@@ -3817,56 +3819,102 @@ def print_completed_task(task_id):
 
 # -------------ЕТО--------------------------------------------------------------------------------------------
 
-@application.route('/eto', methods=['GET', 'POST'])
+def eto_park():
+    park = session.get('selected_park')
+    if current_user.company != 'Сетранс' or (park and park not in (current_user.allowed_parks or [])):
+        abort(403)
+    return park
+
+
+def eto_day():
+    try:
+        return date.fromisoformat(request.args['date']) if 'date' in request.args else datetime.now(eto_service.MOSCOW).date()
+    except ValueError:
+        abort(400)
+
+
+def eto_blocked(park):
+    integration = incontrol_integration
+    if not integration.enabled or park not in PARK_TO_ORG:
+        return 'Для выбранного парка нет подключения к InControl.'
+    if not integration.rejections.enabled() or not integration.rejections.park_enabled(park):
+        return 'Завершение в InControl для этого парка отключено.'
+    if 'incontrol' in paused_closure_services():
+        return 'Завершение в InControl приостановлено в настройках.'
+    if not integration.rejections.has_personal_account():
+        return 'Для завершения подключите личный аккаунт InControl в настройках.'
+
+
+@application.get('/eto')
 def eto():
-    """Показывает автобусы выбранного парка для учёта пробега и ежедневного обслуживания."""
-    selected_park = session.get('selected_park')
-    if not selected_park:
-        flash('Пожалуйста, выберите парк в шапке.', 'warning')
-        return redirect(url_for('some_default_page'))  # или куда нужно
+    park = eto_park()
+    day = eto_day()
+    rows = []
+    error = None
+    blocked = None
+    if not park:
+        error = 'Выберите парк в шапке.'
+    elif park not in PARK_TO_ORG or not incontrol_integration.enabled:
+        error = 'Для выбранного парка нет подключения к InControl.'
+    else:
+        try:
+            client = incontrol_integration._make_incontrol_client(interactive=True)
+            client.authenticate()
+            rows = eto_service.fetch_tasks(client, park, day)
+            if rows:
+                blocked = eto_blocked(park)
+        except Exception as exc:
+            application.logger.warning('ЕТО: загрузка не удалась (%s)', type(exc).__name__)
+            error = 'Не удалось загрузить заявки InControl. Обновите страницу.'
+    return render_template('eto.html', selected_park=park, day=day.isoformat(),
+                           rows=rows, error=error, blocked=blocked)
 
-    if request.method == 'POST':
-        if request.form.get('copy_mileage_to_yesterday'):
-            try:
-                cars = Car.query.filter_by(location=selected_park).all()
-                for car in cars:
-                    car.mileage_yesterday = car.mileage
-                db.session.commit()
-                flash('Пробеги успешно скопированы в «Пробег за вчера»', 'success')
-            except Exception as e:
-                db.session.rollback()
-                flash(f'Ошибка при копировании пробега: {e}', 'error')
-            return redirect(url_for('eto'))
 
-        else:
-            # Сохранение пробега
-            try:
-                for key, value in request.form.items():
-                    if key.startswith('mileage_'):
-                        try:
-                            car_id = int(key.split('_')[1])
-                            mileage = int(value) if value.isdigit() else None
-                            car = Car.query.get(car_id)
-                            if car and mileage is not None and car.location == selected_park:
-                                car.mileage = mileage
-                        except (ValueError, IndexError):
-                            pass
-                db.session.commit()
-                flash('Пробег успешно сохранён', 'success')
-            except Exception as e:
-                db.session.rollback()
-                flash(f'Ошибка при сохранении пробега: {e}', 'error')
-            return redirect(url_for('eto'))
+@application.post('/eto/import')
+def eto_import():
+    if not eto_park():
+        abort(403)
+    file = request.files.get('file')
+    if not file or not file.filename.lower().endswith('.xlsx'):
+        return jsonify(error='Выберите файл .xlsx.'), 400
+    try:
+        return jsonify(values=eto_service.read_excel(file.stream))
+    except eto_service.EtoError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        return jsonify(error='Не удалось прочитать книгу Excel.'), 400
 
-    # GET — выводим машины только из выбранного парка
-    cars = Car.query.filter_by(location=selected_park).order_by(Car.bort).all()
 
-    for car in cars:
-        mileage = car.mileage or 0
-        mileage_yesterday = getattr(car, 'mileage_yesterday', 0) or 0
-        car.mileage_diff = mileage - mileage_yesterday
-
-    return render_template('eto.html', cars=cars, selected_park=selected_park)
+@application.post('/eto/complete/<int:task_id>')
+def eto_complete(task_id):
+    park = eto_park()
+    if not park or request.form.get('park') != park or 'date' not in request.args:
+        return jsonify(error='Парк или дата изменились. Обновите список.', stop=True), 409
+    day = eto_day()
+    blocked = eto_blocked(park)
+    if blocked:
+        return jsonify(error=blocked, stop=True), 403
+    try:
+        km = eto_service.mileage(request.form.get('km', ''))
+        client = incontrol_integration.personal_client(current_user.id)
+        ensure_session(client)
+        application.extensions['incontrol_accounts']['remember_auth'](current_user.id, client)
+    except eto_service.EtoError as exc:
+        return jsonify(error=str(exc)), 400
+    except PersonalAccountError as exc:
+        return jsonify(error=str(exc), stop=True), 403
+    except Exception:
+        return jsonify(error='Не удалось войти в InControl. Проверьте личный аккаунт.', stop=True), 502
+    try:
+        state = {'park': park, 'board': request.form.get('board'), 'remote_id': task_id}
+        flow = RejectionFlow(client, state, lambda state: None)
+        eto_service.complete(flow, task_id, day, km, request.form.get('original', ''))
+    except RejectionError as exc:
+        return jsonify(error=str(exc), stop=exc.status_code == 401), 400
+    except Exception as exc:
+        application.logger.warning('ЕТО %s: %s', task_id, type(exc).__name__)
+        return jsonify(error='Результат не подтверждён. Проверьте заявку в InControl.'), 502
+    return jsonify(ok=True)
 
 
 # -----------для сохранения пробега автоматом---------------------
