@@ -361,7 +361,7 @@ def test_contract_labels_show_digits_in_full_and_live_repair_rows(index_client):
         (mod.Elcar, 'МГТ0019-25', 11),
         (mod.Car, 'МГТ0223-25', 12),
         (mod.Elcar, 'МГТ0084-25', 15),
-        (mod.Elcar, '1670', 1670),
+        (mod.Elcar, '1670', 5),
     ]
     for number, (model, contract, _) in enumerate(contracts, start=164100):
         board = str(number)
@@ -538,4 +538,6 @@ def test_manual_electric_contract_1670(index_client):
     vehicle = mod.Elcar.query.filter_by(bort='164076').one()
     assert vehicle.contract == '1670'
     assert 'value="1670" selected' in client.get(f'/edit_elcar/{vehicle.id}').text
-    assert '<strong>1670</strong> - 1 ед.' in refresh(client).get_json()['contract_counters_html']
+    counters = refresh(client).get_json()['contract_counters_html']
+    assert 'title="Контракт 5 · № 1670">5</span>' in counters
+    assert '<strong>1670</strong> - 1 ед.' in counters
