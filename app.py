@@ -51,7 +51,7 @@ from zoneinfo import ZoneInfo
 from yandex_mail import MAIL_TASK_AUTHOR, MailError, YandexRequests
 from task_import_matching import active_repairs_for_board
 from repair_work_top import GROUPS, classification_key, top_repair_work
-from vehicle_excel_sync import ELECTRIC_CONTRACTS, PARK_BY_SITE, read_vehicle_rows
+from vehicle_excel_sync import ELECTRIC_CONTRACTS, PARK_BY_SITE, park_from_site, read_vehicle_rows
 from repair_plan import fetch_repair_plans, read_repair_plans, save_repair_plans
 
 
@@ -249,7 +249,8 @@ def finish_http_load_measurement(response):
 
 
 # Список админов
-allowed_usernames = ['admin', 'plotnikovmi', 'orlovsv','korolevbs','bezzemelnayaay','morozovva','kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps']
+NAGORNAYA_ADMINS = ('shmelevav', 'novozhilovvv', 'saveleviv')
+allowed_usernames = ['admin', 'plotnikovmi', 'orlovsv','korolevbs','bezzemelnayaay','morozovva','kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps', *NAGORNAYA_ADMINS]
 
 # Настройка подключения к базе данных.
 # Если задан DATABASE_URL (например, локальный SQLite для тестов) - используем его.
@@ -293,6 +294,10 @@ PARK_TO_LOCATION = {
     "18 парк": {
         "bus": "Ясенево автобусы",
         "elbus": None  # Предполагается, нет электробусов
+    },
+    "Нагорная": {
+        "bus": "Нагорная автобусы",
+        "elbus": None,
     },
     "Нагатино": {
         "bus": "Нагатино автобусы",
@@ -363,6 +368,7 @@ PARK_NAME = {
     'Красная Пахра': "Красная Пахра",
     '18 парк': "Ясенево",
     'Нагатино': 'Нагатино',
+    'Нагорная': 'Нагорная',
 }
 
 # для объяденения парков
@@ -372,6 +378,7 @@ PARK_GROUPS = {
     'Красная Пахра': ['Красная Пахра', '18 парк'],
     '18 парк': ['Красная Пахра', '18 парк'],
     'Нагатино': ['Нагатино'],
+    'Нагорная': ['Нагорная'],
 }
 
 # Телефоны СТО по паркам
@@ -380,6 +387,7 @@ STATION_PHONES = {
     "14 парк": "8(915)370-30-14",
     "Красная Пахра": "8(915)358-54-34",
     "18 парк": "8(916)330-29-46",
+    "Нагорная": "+7(915)370-05-47",
     "Нагатино": "8(916)340-05-31",
 }
 
@@ -389,6 +397,7 @@ EVACUATION_ADDRESSES = {
     "14 парк": "г. Москва, Малая Очаковская улица, 8с1",
     "Красная Пахра": "г. Москва, район Троицк, квартал № 92, 1с2",
     "18 парк": "г. Москва, Новоясеневский проспект, 4с2",
+    "Нагорная": "г. Москва, Электролитный проезд, д. 4",
     "Нагатино": "г. Москва, Нагатинская улица, 4Ас2",
 }
 
@@ -399,7 +408,7 @@ ELCAR1440_CONTRACTS = (
 )
 
 # Графи ТО редактировать
-ALLOWED_USERS = ['plotnikovmi', 'admin', 'kulebakinin', 'korolevbs', 'bezzemelnayaay', 'morozovva','kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps']
+ALLOWED_USERS = ['plotnikovmi', 'admin', 'kulebakinin', 'korolevbs', 'bezzemelnayaay', 'morozovva','kossakovskyiis','dolgopolovay', 'kirsh', 'serovsn', 'goremikinps', *NAGORNAYA_ADMINS]
 
 TELEGRAM_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')  # токен берём из окружения (.env)
 
@@ -929,7 +938,7 @@ def electrobuses():
     selected_park = session.get('selected_park')
 
     # Парк из фильтра в URL (?park=...)
-    park_filter = 'Нагатино' if selected_park == 'Нагатино' else request.args.get('park')
+    park_filter = selected_park if selected_park in ('Нагатино', 'Нагорная') else request.args.get('park')
 
     query = Elcar.query
 
@@ -1023,6 +1032,7 @@ def upload_elbuses():
                 continue
 
             location = str(row[col_location - 1] or '').strip()
+            location = park_from_site(location) or location
             bort = str(row[col_bort - 1] or '').strip()
             if not bort:
                 continue
@@ -1305,7 +1315,7 @@ def buses():
     selected_park = session.get('selected_park')
 
     # Парк из фильтра в URL (?park=...)
-    park_filter = 'Нагатино' if selected_park == 'Нагатино' else request.args.get('park', 'all')
+    park_filter = selected_park if selected_park in ('Нагатино', 'Нагорная') else request.args.get('park', 'all')
 
     query = Car.query
 
@@ -1905,7 +1915,7 @@ def about():
     if not available_parks:
         return render_template('about.html', tasks=[], pagination=None, search_term=search_term)
 
-    archive_parks = [selected_park] if selected_park == 'Нагатино' else (
+    archive_parks = [selected_park] if selected_park in ('Нагатино', 'Нагорная') else (
         available_parks if search_term or not selected_park else [selected_park]
     )
     query = Task.query.filter(Task.status == 'completed', Task.park.in_(archive_parks))
@@ -1952,7 +1962,7 @@ def about():
         legacy_boards = set()
         for model in (Car, Elcar):
             vehicles = model.query.with_entities(model.bort, model.vin, model.location).filter(
-                model.location.in_(archive_parks if selected_park == 'Нагатино' else available_parks),
+                model.location.in_(archive_parks if selected_park in ('Нагатино', 'Нагорная') else available_parks),
                 db.or_(
                     model.bort.ilike(board_search),
                     model.vin.ilike(vehicle_search),
@@ -4588,7 +4598,7 @@ def get_vehicles():
     """Ищет транспорт для эвакуации с учётом доступных парков и объединённых площадок."""
     query = request.args.get('q', '')
     selected_park = session.get('selected_park', '')
-    if selected_park != 'Нагатино':
+    if selected_park not in ('Нагатино', 'Нагорная'):
         selected_park = request.args.get('park', selected_park)
     available_parks = session.get('available_parks', [])
 
@@ -4822,6 +4832,8 @@ def detect_to_park(value):
     if not text:
         return None
 
+    if 'нагорная' in text:
+        return 'Нагорная'
     if 'нагатино' in text:
         return 'Нагатино'
 

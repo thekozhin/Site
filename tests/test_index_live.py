@@ -315,7 +315,7 @@ def test_repair_plan_refreshes_existing_day_when_park_is_added(index_client, mon
 
     def fetch(plan_day, email, password, stations):
         requests.append(plan_day)
-        assert stations == {*old_plans, 'Нагатино'}
+        assert stations == {*old_plans, 'Нагатино', 'Нагорная'}
         return {**old_plans, 'Нагатино': 7}
 
     monkeypatch.setattr(mod, 'fetch_repair_plans', fetch)

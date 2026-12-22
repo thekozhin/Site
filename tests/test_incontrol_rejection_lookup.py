@@ -36,3 +36,21 @@ def test_lookup_includes_service_and_repair_regardless_of_old_service_hint():
     client=Mock();client._get.return_value={'results':[item(),item(11,work='Заявка на сервисное обслуживание')],'next':None}
     for hint in (True, False, None):
         assert [x['id'] for x in find_open_main_tasks(client,'164466','1 парк',hint)]==[10,11]
+
+
+def test_maintenance_lookup_excludes_previous_service_period():
+    from datetime import datetime
+    from types import SimpleNamespace
+    from incontrol import SERVICE_WORK_NAME, find_matching_main_tasks, maintenance_not_before, MOSCOW_TZ
+
+    task = SimpleNamespace(created_at=datetime(2026, 12, 21, 8))
+    not_before = maintenance_not_before(task)
+    old = item(20794977, work=SERVICE_WORK_NAME)
+    old['creation_date'] = MOSCOW_TZ.localize(datetime(2026, 10, 17)).timestamp()
+    recent = item(20, work=SERVICE_WORK_NAME)
+    recent['creation_date'] = MOSCOW_TZ.localize(datetime(2026, 12, 20)).timestamp()
+    client = Mock()
+    client._get.return_value = {'results': [old], 'next': None}
+    assert find_matching_main_tasks(client, '164466', '1 парк', SERVICE_WORK_NAME, not_before) == []
+    client._get.return_value = {'results': [old, recent], 'next': None}
+    assert find_matching_main_tasks(client, '164466', '1 парк', SERVICE_WORK_NAME, not_before) == [recent]

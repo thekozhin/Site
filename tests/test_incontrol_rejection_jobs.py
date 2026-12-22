@@ -398,7 +398,7 @@ def test_closure_discards_proof_from_previous_lookup_rules(rejection_page,tag):
     m,c,t,u,token=rejection_page
     t.id_to='5084';t.tag=tag;m.db.session.commit()
     row=start(rejection_page)
-    assert m.incontrol_integration.rejections.unpack(row)['lookup_scope']=='work-type-v2'
+    assert m.incontrol_integration.rejections.unpack(row)['lookup_scope']=='work-type-date-v3'
     assert m.incontrol_integration.rejections.unpack(row)['closure_work_name']=='Заявка на ремонт'
     assert t.status=='in_repair'
     p=m.incontrol_integration.rejections.unpack(row);p['lookup_scope']='work-type-v1';p['checked_at']=__import__('time').time()
@@ -408,7 +408,7 @@ def test_closure_discards_proof_from_previous_lookup_rules(rejection_page,tag):
     assert t.status=='in_repair'
     replacement=start(rejection_page)
     assert replacement.id==row.id
-    assert m.incontrol_integration.rejections.unpack(replacement)['lookup_scope']=='work-type-v2'
+    assert m.incontrol_integration.rejections.unpack(replacement)['lookup_scope']=='work-type-date-v3'
     assert replacement.state=='running'
 
 
@@ -443,7 +443,7 @@ def test_repair_closure_offers_both_repair_types(rejection_page, monkeypatch, re
 
 @pytest.mark.parametrize(('extra_type', 'expected'), [
     (None, 'plan'), ('Заявка на ремонт', 'plan'), ('Заявка на ремонт с линии', 'plan'),
-    ('Заявка на сервисное обслуживание', 'choose'),
+    ('Заявка на сервисное обслуживание', 'choose'), ('old-service', 'plan'),
 ])
 def test_planned_service_opens_unique_service_request_without_selection(rejection_page, monkeypatch, extra_type, expected):
     import incontrol as jobs
@@ -456,9 +456,14 @@ def test_planned_service_opens_unique_service_request_without_selection(rejectio
     client = Mock(_refresh_token=None)
     client.session.headers = {'Authorization': 'JWT test-access'}
     monkeypatch.setattr(mod.incontrol_integration.rejections, 'personal_client', lambda _: client)
-    found = [{'id': 21711653, 'type_work': {'work_name': 'Заявка на сервисное обслуживание'}}]
-    if extra_type:
-        found.append({'id': 21711654, 'type_work': {'work_name': extra_type}})
+    from incontrol import MOSCOW_TZ
+    created = MOSCOW_TZ.localize(task.created_at).timestamp()
+    found = [{'id': 21711653, 'type_work': {'work_name': 'Заявка на сервисное обслуживание'}, 'creation_date': created}]
+    if extra_type == 'old-service':
+        found.append({'id': 20794977, 'type_work': {'work_name': 'Заявка на сервисное обслуживание'},
+                      'creation_date': created - 60 * 86400})
+    elif extra_type:
+        found.append({'id': 21711654, 'type_work': {'work_name': extra_type}, 'creation_date': created})
     monkeypatch.setattr(jobs, 'find_open_main_tasks', lambda *_: found)
     flow = Mock()
     monkeypatch.setattr(jobs, 'RejectionFlow', flow)
