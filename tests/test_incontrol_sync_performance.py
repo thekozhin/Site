@@ -655,3 +655,17 @@ def test_external_incontrol_command_and_scheduler_switch(sync, monkeypatch):
     blocked = runner.invoke(args=['sync-incontrol'])
     assert blocked.exit_code == 1
     assert 'locked' in blocked.output
+
+
+@pytest.mark.parametrize('park, org', [('Нагатино', 1064), ('Нагорная', 1065)])
+def test_station_import_and_closure(sync, monkeypatch, park, org):
+    from incontrol import IncontrolRejections, park_to_org
+
+    sync.db.session.add(sync.Car(bort='164076', location=park, contract='216644', vin='test-vin'))
+    sync.db.session.commit()
+    use_client(sync, monkeypatch, applications={org: [dict(incoming(), org_id=org)]})
+    sync.incontrol_integration.create_tasks_from_incontrol()
+    assert sync.Task.query.one().park == park
+    assert park_to_org(park) == org
+    monkeypatch.setenv('INCONTROL_CLOSURE_PARKS', '14 парк,Нагорная')
+    assert IncontrolRejections.park_enabled(park) == (park == 'Нагорная')
