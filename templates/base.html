@@ -93,6 +93,8 @@
                                 {% endif %}
                             </ul>
                         </li>
+                        <li><a href="{{ url_for('eto') }}"
+                               class="nav-link px-2 {{ 'text-primary' if request.endpoint == 'eto' else 'link-secondary' }}">ЕТО</a></li>
                         <li><a href="{{ url_for('reports') }}"
                                class="nav-link px-2 {{ 'text-primary' if request.endpoint == 'reports' else 'link-secondary' }}">Отчёты</a>
                         </li>
