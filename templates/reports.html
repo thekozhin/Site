@@ -47,11 +47,13 @@
                                 {% if hide_so_blocks %}
                                     {% set hidden_locations = hidden_locations + ['СО Автобусы', 'СО Электробусы'] %}
                                 {% endif %}
-                                {% for item in date | sort(attribute='location') if item.location and item.location not in hidden_locations %}
+                                {% set indicators = date if selected_park == 'Нагорная' else date | sort(attribute='location') %}
+                                {% for item in indicators if item.location and item.location not in hidden_locations %}
                                     <tr>
                                         <td>{{ item.location }}</td>
                                         <td>
                                             <input type="number" class="form-control form-control-sm date-input"
+                                                   {% if selected_park == 'Нагорная' %}min="0" required{% endif %}
                                                    value="{{ item.count }}" data-location="{{ item.location }}" data-id="{{ item.id }}"
                                                    data-previous-value="{{ item.count }}" aria-label="{{ item.location }}"
                                                    {% if item.location in ['СО Автобусы', 'СО Электробусы'] %}
@@ -148,6 +150,10 @@
                         let hasError = false;
 
                         inputs.forEach(input => {
+                            if (input.required && !input.reportValidity()) {
+                                hasError = true;
+                                return;
+                            }
                             const location = input.dataset.location;
                             const currentValue = parseInt(input.value) || 0;
                             const previousValue = parseInt(input.dataset.previousValue) || 0;
