@@ -296,8 +296,8 @@ PARK_TO_LOCATION = {
         "elbus": None  # Предполагается, нет электробусов
     },
     "Нагорная": {
-        "bus": "Нагорная автобусы",
-        "elbus": None,
+        "bus": None,
+        "elbus": "Нагорная электробусы",
     },
     "Нагатино": {
         "bus": "Нагатино автобусы",
@@ -2684,6 +2684,25 @@ def add_comment(task_id):
 
     # ----------------Отчет-----------------------------------------
 
+NAGORNAYA_FIELDS = (
+    "Заявок с ПЖД", "Заявок с КЛИМАТОМ", "Заявок с НЕ ИДЕТ НА ХОД",
+    "Заявок с ДРУГОЕ", "Выездной ремонт за сутки", "Выполнено ОТМ в количестве",
+    "ЕТО Электробусы", "Борта с линии ЕТО, без заявок", "СХОД С ЛИНИИ",
+    "Эвакуация ТС за сутки", "ОЖ при ЕТО использовано, л",
+)
+
+
+def nagornaya_rows():
+    # Date.location уникальна для всей таблицы. Учитываем и старые записи без префикса.
+    return {row.location.removeprefix('Нагорная: '): row
+            for row in Date.query.filter_by(park='Нагорная').all()}
+
+
+def nagornaya_values():
+    values = nagornaya_rows()
+    return {name: values[name].count if name in values else 0 for name in NAGORNAYA_FIELDS}
+
+
 @application.route('/reports')
 def reports():
     """Собирает данные выбранного парка для страницы отчётов."""
@@ -2707,10 +2726,14 @@ def reports():
     is_workday = current_date.weekday() < 5 and current_date not in ru_holidays
 
     # 3. Оптимизированные запросы к БД (фильтрация средствами SQL)
-    date_query = Date.query.order_by(Date.id)
-    if selected_park:
-        date_query = date_query.filter(Date.park == selected_park)
-    filtered_dates = date_query.all()
+    if selected_park == 'Нагорная':
+        filtered_dates = [dict(location=name, count=count, id='')
+                          for name, count in nagornaya_values().items()]
+    else:
+        date_query = Date.query.order_by(Date.id)
+        if selected_park:
+            date_query = date_query.filter(Date.park == selected_park)
+        filtered_dates = date_query.all()
 
     # Для FleetSize: если zones — это JSON или связь, фильтрация зависит от структуры моделей.
     # Если перенос в SQL сложен из-за формата поля zones, оставляем фильтрацию в Python,
@@ -2783,8 +2806,19 @@ def update_date():
 
         special_locations = ['СО Автобусы', 'СО Электробусы']
 
+        rows = nagornaya_rows() if session.get('selected_park') == 'Нагорная' else None
         for item in data:
-            date_record = Date.query.get(item['id'])
+            if rows is not None:
+                name = item.get('location')
+                if name not in NAGORNAYA_FIELDS or type(item.get('count')) is not int or item['count'] < 0:
+                    db.session.rollback()
+                    return jsonify({'status': 'error'}), 400
+                if name not in rows:
+                    rows[name] = Date(park='Нагорная', location=f'Нагорная: {name}')
+                    db.session.add(rows[name])
+                date_record = rows[name]
+            else:
+                date_record = Date.query.get(item['id'])
 
             if date_record and date_record.location in special_locations:
                 if int(item['count']) < date_record.count:
@@ -2811,11 +2845,41 @@ def update_date():
         return jsonify({'status': 'error'}), 500
 
 
+def nagornaya_morning_report(current_date):
+    park = 'Нагорная'
+    now = datetime.now(pytz.timezone('Europe/Moscow'))
+    end = now.replace(hour=8, minute=0, second=0, microsecond=0)
+    if now >= end:
+        end += timedelta(days=1)
+    start = end - timedelta(days=1)
+    tasks = Task.query.filter_by(park=park)
+    created = tasks.filter(Task.created_at >= start, Task.created_at < end)
+    morning = created.filter(Task.created_at >= end.replace(hour=3),
+                             Task.created_at < end.replace(hour=7))
+    repair = tasks.filter_by(status='in_repair').filter(Task.tag.notin_(('no_request', 'to')))
+    issued = tasks.filter(Task.status == 'completed', Task.completed_at >= start,
+                          Task.completed_at < end)
+    manual = nagornaya_values()
+    fleet = FleetSize.query.filter_by(location=PARK_TO_LOCATION[park]['elbus']).first()
+    total = fleet.count if fleet else Elcar.query.filter_by(location=park).count()
+    eto = manual['ЕТО Электробусы']
+    return render_template(
+        'itr_7.html', date=current_date, selected_park=park, PARK_NAME=PARK_NAME,
+        manual=manual, tasks_created=created.count(), morning_count=morning.count(),
+        in_repair_count=repair.with_entities(Task.board_number).distinct().count(),
+        working=repair.filter_by(tag='in_work').count(),
+        waiting=repair.filter_by(tag='ozch').count(), tasks_completed=issued.count(),
+        eto_passed_el=eto, eto_percentage_el=round(100 * eto / total, 2) if total else None,
+    )
+
+
 @application.route('/itr_7')
 def itr_7():
     """Формирует утренний отчёт ИТР по автобусам и электробусам выбранного парка."""
     selected_park = session.get('selected_park')
     current_date = get_russian_date()
+    if selected_park == 'Нагорная':
+        return nagornaya_morning_report(current_date)
     location_map = PARK_TO_LOCATION.get(selected_park, {})
     bus_location = location_map.get("bus")
     elbus_location = location_map.get("elbus")
