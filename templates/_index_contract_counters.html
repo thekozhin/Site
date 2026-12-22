@@ -3,6 +3,11 @@
                         <div class="border rounded px-2 py-1 d-inline-flex align-items-center flex-wrap"
                              style="background:#f8f9fa; font-size:12px; width: fit-content;">
 
+                            {% if contract_1670_total or selected_park == 'Нагорная' %}
+                            <span class="me-1 border-end pe-1">
+                                <strong>1670</strong> - {{ contract_1670_total }} ед.
+                            </span>
+                            {% endif %}
                             <span class="me-1">
                                 <span class="contract-badge badge-2" title="">2</span>
                                 <strong>216644</strong> - {{ contract_2_total }} ед.

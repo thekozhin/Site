@@ -361,6 +361,7 @@ def test_contract_labels_show_digits_in_full_and_live_repair_rows(index_client):
         (mod.Elcar, 'МГТ0019-25', 11),
         (mod.Car, 'МГТ0223-25', 12),
         (mod.Elcar, 'МГТ0084-25', 15),
+        (mod.Elcar, '1670', 1670),
     ]
     for number, (model, contract, _) in enumerate(contracts, start=164100):
         board = str(number)
@@ -523,3 +524,18 @@ def test_fresh_csrf_allows_saving_after_old_token_expired(index_client, monkeypa
     assert saved.get_json()['comment'] == 'Сохранён'
     with client.session_transaction() as sess:
         assert sess['_flashes'] == [('success', 'Не терять flash')]
+
+
+def test_manual_electric_contract_1670(index_client):
+    mod, client, _ = index_client
+    assert '<option value="1670"' in client.get('/add_elcar').text
+    response = client.post('/add_elcar', data={
+        'csrf_token': client.get('/index/csrf-token').get_json()['csrf_token'],
+        'bort': '164076', 'vin': 'A1234567890123456', 'location': '14 парк',
+        'year': '2020', 'gos_number': '', 'contract': '1670',
+    })
+    assert response.status_code == 302
+    vehicle = mod.Elcar.query.filter_by(bort='164076').one()
+    assert vehicle.contract == '1670'
+    assert 'value="1670" selected' in client.get(f'/edit_elcar/{vehicle.id}').text
+    assert '<strong>1670</strong> - 1 ед.' in refresh(client).get_json()['contract_counters_html']

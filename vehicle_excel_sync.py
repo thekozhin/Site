@@ -12,7 +12,7 @@ PARK_BY_SITE = {
     '21': 'Нагатино', '22': 'Нагатино', '24': '18 парк',
 }
 BUS_CONTRACTS = ('216644', '222150', 'МГТ0105-21', 'МГТ0223-25')
-ELECTRIC_CONTRACTS = ('МГТ0107-21', 'МГТ234953-23', 'МГТ0084-25', 'МГТ0019-25')
+ELECTRIC_CONTRACTS = ('1670', 'МГТ0107-21', 'МГТ234953-23', 'МГТ0084-25', 'МГТ0019-25')
 COLUMNS = {
     'гос.номер': 'gos_number', 'гаражныйномер': 'bort', 'годвыпуска': 'year',
     'vin': 'vin', 'площадка': 'location', 'датаиномердоговорасо': 'contract',
@@ -44,6 +44,13 @@ def park_from_site(location):
     return PARK_BY_SITE.get(site[1]) if site else None
 
 
+def normalize_contract(value):
+    text = _text(value)
+    if re.fullmatch(r'МГТ\s*0173200001419001670\s+от\s+30\.01\.2020', text, re.I):
+        return '1670'
+    return text
+
+
 def read_vehicle_rows(stream, parks):
     workbook = load_workbook(stream, read_only=True, data_only=True)
     records = {}
@@ -63,7 +70,7 @@ def read_vehicle_rows(stream, parks):
                     park = park_from_site(values['location'])
                     if park not in parks:
                         continue
-                    text = _text(values['contract']).upper()
+                    text = normalize_contract(values['contract']).upper()
                     text = re.sub(r'МГТ\s*-?\s*234953\s*[/\-]\s*23', 'МГТ234953-23', text)
                     contract = next((code for code in (*BUS_CONTRACTS, *ELECTRIC_CONTRACTS)
                                      if re.search(rf'(?<!\w){re.escape(code)}(?!\w)', text)), None)
