@@ -51,7 +51,7 @@ from zoneinfo import ZoneInfo
 from yandex_mail import MAIL_TASK_AUTHOR, MailError, YandexRequests
 from task_import_matching import active_repairs_for_board
 from repair_work_top import GROUPS, classification_key, top_repair_work
-from vehicle_excel_sync import ELECTRIC_CONTRACTS, PARK_BY_SITE, park_from_site, read_vehicle_rows
+from vehicle_excel_sync import ELECTRIC_CONTRACTS, PARK_BY_SITE, normalize_contract, park_from_site, read_vehicle_rows
 from repair_plan import fetch_repair_plans, read_repair_plans, save_repair_plans
 
 
@@ -1039,7 +1039,7 @@ def upload_elbuses():
 
             gos_number = str(row[col_gos - 1] or '').strip()
             vin = str(row[col_vin - 1] or '').strip()
-            contract = str(row[col_contract - 1] or '').strip()
+            contract = normalize_contract(row[col_contract - 1])
             models = str(row[col_models - 1] or '').strip()
             year = row[col_year - 1]
 
@@ -1797,6 +1797,7 @@ def index():
                 'МГТ0107-21',
                 '216644',
                 '222150',
+                '1670',
                 'МГТ0105-21',
                 'МГТ0223-25',
                 'МГТ0084-25'
@@ -1870,6 +1871,7 @@ def index():
         incontrol_boards=incontrol_boards,
         contract_2_total=contract_2_total,
         contract_6_total=contract_6_total,
+        contract_1670_total=contract_counts.get('1670', 0),
         contract_7_total=contract_7_total,
         contract_8_total=contract_8_total,
         contract_11_total=contract_11_total,

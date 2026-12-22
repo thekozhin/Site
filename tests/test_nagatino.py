@@ -44,7 +44,12 @@ def test_selected_station_filters_vehicle_tabs_and_archive(app_ctx, station):
     assert mod.detect_to_park(f'Площадка {station}') == station
 
 
-def test_nagornaya_vehicle_import():
+@pytest.mark.parametrize('source, expected', [
+    ('222150', '222150'),
+    ('МГТ 0173200001419001670 от 30.01.2020', '1670'),
+    ('1670', '1670'),
+])
+def test_nagornaya_vehicle_import(source, expected, app_ctx):
     from io import BytesIO
 
     from openpyxl import Workbook
@@ -55,8 +60,12 @@ def test_nagornaya_vehicle_import():
                         'Дата и номер договора СО', 'Общий пробег', 'Модель'])
     vin = 'A1234567890123456'
     book.active.append(['', '280001', 2025, vin, 'Площадка 28 Нагорная (Электролитный пр-д, д.4)',
-                        '222150', 100, 'ЛиАЗ'])
+                        source, 100, 'ЛиАЗ'])
     stream = BytesIO()
     book.save(stream)
     stream.seek(0)
-    assert read_vehicle_rows(stream, {'Нагорная'})[vin]['location'] == 'Нагорная'
+    vehicle = read_vehicle_rows(stream, {'Нагорная'})[vin]
+    assert vehicle['location'] == 'Нагорная'
+    assert vehicle['contract'] == expected
+    if expected == '1670':
+        assert expected in app_ctx.ELECTRIC_CONTRACTS
