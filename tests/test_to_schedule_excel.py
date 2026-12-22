@@ -63,3 +63,25 @@ def test_upload_schedule_with_both_column_layouts(app_ctx, monkeypatch, park_col
     with client.session_transaction() as sess:
         assert sess['_flashes'][-1] == ('error', 'В Excel-файле не найдены записи графика ТО')
     assert mod.TOSchedule.query.count() == 4
+
+
+def test_mgt_schedule_only(app_ctx):
+    mod = app_ctx
+    user = mod.User(username='mgt', password='unused', company='МГТ', allowed_parks=['1 парк'])
+    mod.db.session.add(user)
+    mod.db.session.commit()
+    client = mod.application.test_client()
+    with client.session_transaction() as sess:
+        sess['_user_id'] = str(user.id)
+        sess['selected_park'] = '1 парк'
+
+    assert client.get('/').location == '/to_schedule'
+    assert client.get('/export_tasks').status_code == 403
+    token = client.get('/csrf-token').json['csrf_token']
+    assert client.post('/login', data={'csrf_token': token}).status_code == 403
+    page = client.get('/to_schedule')
+    assert page.status_code == 200
+    assert 'График ТО' in page.text
+    assert 'Эвакуация' not in page.text
+    assert 'site-search' not in page.text
+    assert client.get('/logout').status_code == 302

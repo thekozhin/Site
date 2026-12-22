@@ -487,7 +487,7 @@ def login():
 
             application.logger.info(
                 f"User {user.username} logged in, available_parks: {session['available_parks']}, selected_park: {session['selected_park']}")
-            return redirect(url_for('index'))
+            return redirect(url_for('to_schedule' if user.schedule_only else 'index'))
 
         flash('Неверное имя пользователя или пароль', 'login_error')
         return redirect(url_for('login'))
@@ -549,6 +549,10 @@ class User(UserMixin, db.Model):
     default_park = db.Column(db.String(100), nullable=True)
     company = db.Column(db.String(50))
 
+    @property
+    def schedule_only(self):
+        return self.company == 'МГТ'
+
 
 @login_manager.user_loader
 def load_user(user_id):
@@ -567,6 +571,14 @@ def require_login_globally():
     # Не мешаем отдаче 404 по несуществующим путям
     if request.endpoint is None:
         return None
+    if current_user.is_authenticated and current_user.schedule_only:
+        if request.endpoint in {'login', 'index'} and request.method in {'GET', 'HEAD'}:
+            return redirect(url_for('to_schedule'))
+        if request.endpoint not in {
+            'static', 'csrf_token_refresh', 'logout', 'set_park',
+            'to_schedule', 'upload_to_schedule_excel', 'to_schedule_export',
+        }:
+            abort(403)
     if request.endpoint in PUBLIC_ENDPOINTS:
         return None
     if not current_user.is_authenticated:
@@ -5084,7 +5096,7 @@ def to_schedule():
         selected_park = available_parks[0] if available_parks else None
         session['selected_park'] = selected_park
         if not selected_park:
-            return redirect(url_for('select_park'))
+            abort(403, description='Нет доступных парков для просмотра графика ТО.')
 
     # Список допустимых значений to_type
     valid_to_types = [f"ТО{i} {mileage}" for i in [1, 2] for mileage in range(15000, 900001, 15000)] + ["ОТМ","СО","СО ночь", "ТО-1000", "ТО-2500"]
@@ -5615,7 +5627,7 @@ def to_schedule_export():
     selected_park = session.get('selected_park')
     if not selected_park or selected_park not in user.allowed_parks:
         flash('Выберите доступный парк', 'error')
-        return redirect(url_for('select_park'))
+        return redirect(url_for('to_schedule'))
 
     # Получаем месяц и год для экспорта (по умолчанию текущие)
     export_month = request.args.get('month', type=int, default=datetime.now(pytz.timezone('Europe/Moscow')).month)

@@ -49,12 +49,13 @@
     {% endif %}
     {% block page_styles %}{% endblock %}
 </head>
+{% set schedule_only = current_user.is_authenticated and current_user.schedule_only %}
 <body class="setrans-design section-{{ request.endpoint or 'default' }}">
 <div class="site-shell">
     <header class="site-header">
             <div class="site-header-inner">
                 <div class="site-nav-bar">
-                <a href="{{ url_for('index', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
+                <a href="{{ url_for('to_schedule') if schedule_only else url_for('index', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
                    class="site-brand text-decoration-none">
                     <img class="site-brand-mark" src="{{ url_for('static', filename='img/setrans-bus-gear.png') }}"
                          alt="" width="48" height="33">
@@ -62,6 +63,9 @@
                 </a>
                 {% if current_user.is_authenticated %}
                     <ul class="nav site-nav">
+                    {% if schedule_only %}
+                        <li><a class="nav-link px-2 text-primary" href="{{ url_for('to_schedule') }}" aria-current="page">График ТО</a></li>
+                    {% else %}
                     {% if current_user.company in ['Сетранс'] %}
                         <li>
                             <a href="{{ url_for('index', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
@@ -198,18 +202,21 @@
                            class="nav-link px-2 {{ 'text-primary' if request.endpoint in ['body_repair', 'add_body_repair', 'update_body_repair_status', 'complete_body_repair'] else 'link-secondary' }}">Кузов</a>
                     </li>
                 {% endif %}
+                    {% endif %}
                 </ul>
                 {% endif %}
 
                 <div class="site-tools">
                 {% if current_user.is_authenticated %}
                     <div class="site-park-tools">
+                        {% if not schedule_only %}
                         {% set sync_times = get_integration_sync_times() %}
                         <div class="site-sync-times" id="indexSyncTimes" data-sync-url="{{ url_for('integration_sync_times') }}"
                              aria-label="Последняя успешная синхронизация, московское время">
                             <span>InControl обновлён <span data-sync-service="incontrol">{{ sync_times.get('incontrol', '—') }}</span></span>
                             <span>Почта обновлена <span data-sync-service="mail">{{ sync_times.get('mail', '—') }}</span></span>
                         </div>
+                        {% endif %}
                         <div class="dropdown site-park">
                             <button class="btn btn-outline-secondary dropdown-toggle" type="button" id="parkDropdown"
                                     data-bs-toggle="dropdown" aria-expanded="false">
@@ -233,12 +240,14 @@
                         </div>
                     </div>
 
+                    {% if not schedule_only %}
                     <form class="site-search" role="search" method="GET" action="{{ url_for('about') }}">
                         <input type="search" class="form-control form-control-dark" name="search"
                                {% if request.endpoint == 'index' %}id="repairSearch"{% endif %}
                                placeholder="Поиск по борту" aria-label="Поиск по борту или неисправности"
                                value="{{ search_term | default('') }}">
                     </form>
+                    {% endif %}
                 {% endif %}
 
                 <div class="site-account">
@@ -247,10 +256,12 @@
                             <button type="submit"
                                     class="btn site-account-name" title="Выйти">{{ current_user.full_name }}</button>
                         </form>
+                        {% if not schedule_only %}
                         <a href="{{ url_for('incontrol_settings') }}" class="btn btn-outline-secondary site-settings"
                            title="Настройки аккаунта и закрытия заявок" aria-label="Настройки">
                             <i class="bi bi-gear" aria-hidden="true"></i>
                         </a>
+                        {% endif %}
                     {% else %}
                         <button type="button" class="btn btn-primary site-login" data-bs-toggle="modal"
                                 data-bs-target="#loginModal">Войти
@@ -265,6 +276,7 @@
     <!-- Включаем модальное окно входа -->
     {% include 'login_modal.html' %}
 
+    {% if not schedule_only %}
     <!-- Add Task Modal -->
     <form id="addTaskForm" method="POST"
           action="{{ url_for('add_task', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
@@ -358,11 +370,12 @@
             </div>
         </div>
     {% endif %}
+    {% endif %}
 
 
     <main class="site-content">
         {% set info_pages = [('summary_reconciliation', 'Сверка'), ('dashboard', 'Наряды и ремонт'), ('to_schedule', 'График ТО'), ('evacuation', 'Эвакуация')] %}
-        {% if current_user.is_authenticated and (request.endpoint in (info_pages | map(attribute=0) | list) or request.endpoint == 'reports_ktg') %}
+        {% if not schedule_only and current_user.is_authenticated and (request.endpoint in (info_pages | map(attribute=0) | list) or request.endpoint == 'reports_ktg') %}
             <nav class="site-info-nav" aria-label="Разделы Инфо">
                 {% for endpoint, label in info_pages %}
                     <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>
@@ -371,7 +384,7 @@
         {% endif %}
         {% block body %}{% endblock %}
     </main>
-{% if vehicle_sync_parks %}
+{% if not schedule_only and vehicle_sync_parks %}
 <div class="modal fade" id="vehicleSyncModal" tabindex="-1" aria-labelledby="vehicleSyncTitle" aria-hidden="true">
     <div class="modal-dialog">
         <form class="modal-content" method="post" action="{{ url_for('sync_vehicles_excel') }}" enctype="multipart/form-data">
@@ -401,7 +414,7 @@
 
 </div>
 
-{% if current_user.is_authenticated %}
+{% if not schedule_only and current_user.is_authenticated %}
 <a id="incontrolPendingReminder" class="btn btn-warning rounded-pill" hidden
    href="{{ url_for('incontrol_pending') }}"
    data-count-url="{{ url_for('incontrol_pending_count', user=current_user.get_id(), park=session.get('selected_park') or '') }}"
