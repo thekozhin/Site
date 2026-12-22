@@ -155,7 +155,8 @@ REPAIR_WORK_NAME = 'Заявка на ремонт'
 LINE_REPAIR_WORK_NAME = 'Заявка на ремонт с линии'
 REPAIR_WORK_NAMES = frozenset({REPAIR_WORK_NAME, LINE_REPAIR_WORK_NAME})
 ALLOWED_WORK_NAMES = REPAIR_WORK_NAMES | {SERVICE_WORK_NAME}
-CLOSURE_LOOKUP_SCOPE = 'work-type-v2'
+CLOSURE_LOOKUP_SCOPE = 'work-type-date-v3'
+MAINTENANCE_LOOKBACK = timedelta(days=7)
 MAINTENANCE_CLOSURE = re.compile(r'(?<!\w)ТО[\s\-‐‑–—]*[12](?!\w)', re.IGNORECASE)
 
 
@@ -167,6 +168,24 @@ def closure_work_name(task):
 def compatible_closure_work_names(work_name):
     """Подходящие типы InControl для категории работ в Сетрансе."""
     return REPAIR_WORK_NAMES if work_name == REPAIR_WORK_NAME else frozenset({work_name})
+
+
+def maintenance_not_before(task):
+    """Граница поиска ТО с учётом возможной подачи заявки заранее."""
+    created = task.created_at
+    if created.tzinfo is None:
+        created = MOSCOW_TZ.localize(created)
+    return (created - MAINTENANCE_LOOKBACK).timestamp()
+
+
+def matches_maintenance_date(remote, not_before):
+    """Проверить дату создания InControl в сравнении с датой местного ТО."""
+    if not_before is None:
+        return True
+    try:
+        return float(remote['creation_date']) >= not_before
+    except (KeyError, TypeError, ValueError):
+        raise RejectionError('InControl не сообщил дату создания заявки на ТО.') from None
 
 
 def main_work_name(task):
@@ -602,7 +621,8 @@ class IncontrolClient:
             self,
             board,
             park,
-            required_work_names=None
+            required_work_names=None,
+            not_before=None,
     ):
         """
         Точечно проверить заявки по одному борту.
@@ -683,6 +703,9 @@ class IncontrolClient:
                             required_work_names is not None
                             and work_name not in required_work_names
                     ):
+                        continue
+
+                    if not matches_maintenance_date(task, not_before):
                         continue
 
                     return True, phase_name, work_name
@@ -1471,10 +1494,11 @@ def find_open_main_tasks(client, board, park, service=None):
     raise RejectionError('Не удалось проверить все страницы заявок InControl.')
 
 
-def find_matching_main_tasks(client, board, park, work_name):
+def find_matching_main_tasks(client, board, park, work_name, not_before=None):
     """Вернуть открытые заявки подходящих типов для закрытия."""
     required_names = compatible_closure_work_names(work_name)
-    return [task for task in find_open_main_tasks(client, board, park) if main_work_name(task) in required_names]
+    return [task for task in find_open_main_tasks(client, board, park) if main_work_name(task) in required_names
+            and matches_maintenance_date(task, not_before)]
 
 
 # --- Чтение связанных задач и проверка решений ---------------------------------
@@ -1900,7 +1924,9 @@ class CompletionChecks:
 
     def proof_fingerprint(self, task):
         """Связать результат проверки с версией правил поиска."""
-        data = [self.fingerprint(task), CLOSURE_LOOKUP_SCOPE, closure_work_name(task)]
+        work_name = closure_work_name(task)
+        data = [self.fingerprint(task), CLOSURE_LOOKUP_SCOPE, work_name,
+                maintenance_not_before(task) if work_name == SERVICE_WORK_NAME else None]
         return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
     def _task_for_user(self, task_id, lock=False):
@@ -2013,10 +2039,12 @@ class CompletionChecks:
                     state, message = 'error', 'Заявка изменилась. Обновите страницу.'
                 else:
                     board, park = task.board_number, task.park
-                    required_names = compatible_closure_work_names(closure_work_name(task))
+                    work_type = closure_work_name(task)
+                    required_names = compatible_closure_work_names(work_type)
+                    date_filter = {'not_before': maintenance_not_before(task)} if work_type == SERVICE_WORK_NAME else {}
                     # Не держим соединение/транзакцию MySQL во время внешнего запроса.
                     self.db.session.remove()
-                    work_name = self.check_board(board, park, required_names)
+                    work_name = self.check_board(board, park, required_names, **date_filter)
                     state = 'blocked' if work_name else 'ready'
                     message = (f'Нельзя закрыть заявку: в InControl ещё открыта «{work_name}».' if work_name else None)
                 self._save_result(check_id, state, message)
@@ -2343,10 +2371,10 @@ class IncontrolRejections:
             payload['require_closed_remote'] = True
         elif replace_run is not None:
             payload['takeover_remote_id'] = replace_run.remote_id
-        if old.get('fingerprint') == payload['fingerprint']:
+        if old.get('fingerprint') == payload['fingerprint'] and old.get('lookup_scope') == CLOSURE_LOOKUP_SCOPE:
             for key in ('confirmed_remote_id', 'child_plan', 'candidates'):
                 if key in old: payload[key] = old[key]
-            if old.get('lookup_scope') == CLOSURE_LOOKUP_SCOPE and 'unrelated_remote_ids' in old:
+            if 'unrelated_remote_ids' in old:
                 payload['unrelated_remote_ids'] = old['unrelated_remote_ids']
         if decisions:
             payload['child_decisions'] = decisions
@@ -2415,6 +2443,7 @@ class IncontrolRejections:
                     raise RejectionError('Привязка заявки InControl изменилась. Обновите форму, чтобы продолжить.')
                 work_name = closure_work_name(task)
                 required_names = compatible_closure_work_names(work_name)
+                not_before = maintenance_not_before(task) if work_name == SERVICE_WORK_NAME else None
                 if payload.get('closure_work_name', work_name) != work_name:
                     raise RejectionError('Тип работ в Сетрансе изменился. Откройте форму закрытия заново.')
                 payload['closure_work_name'] = work_name
@@ -2445,6 +2474,10 @@ class IncontrolRejections:
                     self.db.session.remove()  # Никакой транзакции во время внешних HTTP.
 
                 save(payload)
+                if not_before is not None and payload.get('remote_id') is not None:
+                    direct = RejectionFlow(client, payload, save).task(payload['remote_id'])
+                    if not matches_maintenance_date(direct, not_before):
+                        raise RejectionError('Привязанное ТО InControl относится к более раннему периоду. Требуется сверка привязки.')
                 if payload.get('remote_id') is None:
                     if payload.get('lookup_scope') != CLOSURE_LOOKUP_SCOPE:
                         for key in ('ignored_hint_id', 'unrelated_remote_ids', 'remote_closed'):
@@ -2452,7 +2485,7 @@ class IncontrolRejections:
                     payload['lookup_scope'] = CLOSURE_LOOKUP_SCOPE
                     require_closed = payload.get('require_closed_remote')
                     board, park = payload['board'], payload['park']
-                    found = [] if require_closed else find_matching_main_tasks(client, board, park, work_name)
+                    found = [] if require_closed else find_matching_main_tasks(client, board, park, work_name, not_before)
                     hint = payload.get('hint_id')
                     confirmed = payload.get('confirmed_remote_id')
                     selected = hint or confirmed
@@ -2462,14 +2495,14 @@ class IncontrolRejections:
                         direct = RejectionFlow(client, payload, save).task(selected)
                         phase = normalized_name((direct.get('phase') or {}).get('phase_name'))
                         terminal = phase in {'выполнено', 'отклонено'} or direct.get('stage') in ('denied', 'completed')
-                        if main_work_name(direct) not in required_names:
+                        if main_work_name(direct) not in required_names or not matches_maintenance_date(direct, not_before):
                             if payload.get('takeover_remote_id') or hint != selected or main_work_name(direct) not in ALLOWED_WORK_NAMES:
-                                raise RejectionError('Тип выбранной заявки InControl не подходит. Обновите форму.')
+                                raise RejectionError('Тип или дата выбранной заявки InControl не подходит. Обновите форму.')
                             payload['ignored_hint_id'] = hint
                             if terminal:
                                 payload['remote_closed'] = hint
                             if require_closed:
-                                found = find_matching_main_tasks(client, board, park, work_name)
+                                found = find_matching_main_tasks(client, board, park, work_name, not_before)
                                 ids = [item['id'] for item in found]
                             hint = None
                             selected = confirmed if confirmed in ids else None
@@ -3081,7 +3114,8 @@ class IncontrolIntegration:
         self,
         board_number,
         park,
-        required_work_names
+        required_work_names,
+        not_before=None,
     ):
         """Точечно проверить нужный тип заявки для одного борта."""
 
@@ -3117,7 +3151,8 @@ class IncontrolIntegration:
             has_open, phase_name, work_name = client.check_board_details(
                 board,
                 park,
-                required_work_names
+                required_work_names,
+                not_before=not_before,
             )
             self.application.logger.info(
                 f'incontrol24: check_board_details: {time.monotonic() - t:.2f} сек'
@@ -3579,11 +3614,12 @@ class IncontrolIntegration:
             return jsonify(message='Проверка для этой заявки недоступна.'), 409
         board, park = task.board_number, task.park
         work_name = closure_work_name(task)
+        not_before = maintenance_not_before(task) if work_name == SERVICE_WORK_NAME else None
         self.db.session.remove()
         client = self._make_incontrol_client(timeout=25, interactive=True)
         try:
             client.authenticate()
-            main_tasks = find_matching_main_tasks(client, board, park, work_name)
+            main_tasks = find_matching_main_tasks(client, board, park, work_name, not_before)
             flow = RejectionFlow(client, {'board': board, 'park': park}, lambda _: None)
             applications = []
             for main in main_tasks:

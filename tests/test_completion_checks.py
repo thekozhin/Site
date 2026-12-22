@@ -254,7 +254,7 @@ def test_to_checks_service_work_and_saves_seasonal_service(completion, monkeypat
     task.description = 'ТО-2 60000'
     mod.db.session.commit()
     observed = []
-    monkeypatch.setattr(mod.completion_checks, 'check_board', lambda b, p, names: observed.append(names))
+    monkeypatch.setattr(mod.completion_checks, 'check_board', lambda b, p, names, **kwargs: observed.append(names))
     job = start(completion)
     mod.completion_checks._run(job['check_id'])
     assert observed == [{'Заявка на сервисное обслуживание'}]
@@ -358,7 +358,7 @@ def test_legacy_check_uses_description_after_ready_tag(completion,monkeypatch,de
     task=mod.db.session.get(mod.Task,task_id)
     task.tag='success';task.id_to='5084';task.description=description;mod.db.session.commit()
     names=[]
-    def check(board,park,required_names):
+    def check(board,park,required_names, **kwargs):
         names.append(required_names)
         return remote_type
     monkeypatch.setattr(mod.completion_checks,'check_board',check)
