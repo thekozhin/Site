@@ -2980,11 +2980,12 @@ def _incontrol_board_key(value):
 
 class IncontrolIntegration:
     """Точки подключения InControl к локальным заявкам и планировщику."""
-    def __init__(self, application, db, task_model, car_model, electric_bus_model, mail_requests, run_locked_job):
+    def __init__(self, application, db, task_model, car_model, electric_bus_model, mail_requests, run_locked_job, schedule_model):
         """Связать модели, маршруты, фоновую проверку и отписку с приложением."""
         self.application = application
         self.db = db
         self.task_model = task_model
+        self.schedule_model = schedule_model
         self.car_model = car_model
         self.electric_bus_model = electric_bus_model
         self.run_locked_job = run_locked_job
@@ -3370,7 +3371,7 @@ class IncontrolIntegration:
             by_id = {}
             returned_repairs = {}
             for info in applications:
-                if info.get('work_name') == 'Заявка на сервисное обслуживание':
+                if info.get('work_name') == SERVICE_WORK_NAME and not info.get('linked_ids'):
                     continue
                 if info.get('task_id'):
                     if info.get('return_reason'):
@@ -3459,11 +3460,27 @@ class IncontrolIntegration:
                         skipped += 1
                         continue
                     work_name = ((fresh.get('type_work') or {}).get('work_name') or info.get('work_name') or '').strip()
-                    if work_name not in {'Заявка на ремонт', 'Заявка на ремонт с линии'}:
+                    service = work_name == SERVICE_WORK_NAME
+                    if work_name not in ALLOWED_WORK_NAMES or service != (info.get('work_name') == SERVICE_WORK_NAME):
                         skipped += 1
                         continue
-                    description = client.build_description_from_linked(info.get('linked_ids'), info.get('org_id'))
-                    description = description or info.get('work_name') or 'Заявка InControl'
+                    if service:
+                        kinds = set()
+                        for child_id in linked_task_ids(fresh) or info['linked_ids']:
+                            child = client.get_task_by_id(child_id, info['org_id'])
+                            if not child or child.get('stage') == 'denied':
+                                continue
+                            text = format_child_description(child)
+                            if re.match(r'ДОП\b', text, re.IGNORECASE):
+                                continue
+                            kinds.update(match[0][-1] for match in MAINTENANCE_CLOSURE.finditer(text))
+                        if len(kinds) != 1:
+                            skipped += 1
+                            continue
+                        description = 'ТО-' + kinds.pop()
+                    else:
+                        description = client.build_description_from_linked(info.get('linked_ids'), info.get('org_id'))
+                        description = description or info.get('work_name') or 'Заявка InControl'
                 except Exception:
                     skipped += 1
                     errors += 1
@@ -3490,7 +3507,17 @@ class IncontrolIntegration:
                         skipped += 1
                         continue
                     active_repairs = active_repairs_for_board(self.task_model, board).with_for_update().all()
-                    if active_repairs:
+                    if service:
+                        scheduled = self.schedule_model.query.filter_by(
+                            bort=board, park=park, date=incontrol_now().date()
+                        ).first()
+                        if scheduled or any(
+                            task.id_to or task.tag == 'to' or closure_work_name(task) == SERVICE_WORK_NAME
+                            for task in active_repairs
+                        ):
+                            skipped += 1
+                            continue
+                    elif active_repairs:
                         candidates = manual_repair_candidates(
                             active_repairs, park, excluded_authors=(MAIL_TASK_AUTHOR, 'InControl', 'Система'),
                         )
@@ -3518,7 +3545,7 @@ class IncontrolIntegration:
                             self.application.logger.warning('incontrol24: некорректная дата заявки %s', info['task_id'])
                     task = self.task_model(
                         board_number=board, description=description, park=park,
-                        status='in_repair', created_at=created_at, tag='waiting',
+                        status='in_repair', created_at=created_at, tag='to' if service else 'waiting',
                         type_ts=vehicle.type_ts or ('Электробус' if is_elbus else 'Автобус'),
                         author_open='InControl', contract=vehicle.contract, vin=vehicle.vin,
                         incontrol_task_id=info['task_id'],

@@ -423,7 +423,7 @@ def test_active_board_with_legacy_number_blocks_duplicate_incontrol_row(sync, mo
     assert sync.Task.query.count() == 1
 
 
-def test_service_applications_are_not_imported_or_rechecked(sync, monkeypatch):
+def test_service_without_children_is_skipped(sync, monkeypatch):
     add_car(sync)
     info = incoming()
     info['work_name'] = 'Заявка на сервисное обслуживание'
@@ -693,3 +693,24 @@ def test_empty_import_and_returns_skip_network(sync, monkeypatch):
     client.authenticate = Mock()
     assert sync.incontrol_integration.create_tasks_from_incontrol()['created'] == 0
     client.authenticate.assert_not_called()
+
+
+@pytest.mark.parametrize('kind,scheduled', [('ТО-1', False), ('ТО-2', False), ('ТО-2', True), (None, False)])
+def test_service_import(sync, monkeypatch, kind, scheduled):
+    add_car(sync)
+    info = incoming()
+    info.update(work_name='Заявка на сервисное обслуживание', linked_ids=['1', '2'])
+    client = use_client(sync, monkeypatch, applications={1069: [info]})
+    names = {123: info['work_name'], '1': 'ДОП', '2': f'{kind} Камаз6282' if kind else 'ДОП'}
+    client.get_task_by_id = lambda key, org: {'type_work': {'work_name': names[key]}}
+    if scheduled:
+        sync.db.session.add(sync.TOSchedule(date=incontrol_now().date(), day_of_week='Пн',
+                                            bort=info['board'], park='14 парк', to_type=kind))
+        sync.db.session.commit()
+    result = sync.incontrol_integration.create_tasks_from_incontrol()
+    assert result['errors'] == 0
+    assert result['created'] == int(bool(kind) and not scheduled)
+    if result['created']:
+        task = sync.Task.query.one()
+        assert (task.description, task.tag, task.incontrol_task_id) == (kind, 'to', 123)
+        assert sync.incontrol_integration.create_tasks_from_incontrol()['created'] == 0

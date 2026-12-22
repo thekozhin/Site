@@ -6566,7 +6566,7 @@ register_body_repair_routes(application)
 
 yandex_requests = YandexRequests(application, db, Task, Car, Elcar)
 
-incontrol_integration = IncontrolIntegration(application, db, Task, Car, Elcar, yandex_requests, run_locked_sync_job)
+incontrol_integration = IncontrolIntegration(application, db, Task, Car, Elcar, yandex_requests, run_locked_sync_job, TOSchedule)
 completion_checks = incontrol_integration.checks
 incontrol_outbox = incontrol_integration.outbox
 
