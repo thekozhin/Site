@@ -661,6 +661,8 @@ def test_external_incontrol_command_and_scheduler_switch(sync, monkeypatch):
 def test_station_import_and_closure(sync, monkeypatch, park, org):
     from incontrol import IncontrolRejections, park_to_org
 
+    monkeypatch.setenv('INCONTROL_IMPORT_PARKS', f'14 парк, {park}')
+
     sync.db.session.add(sync.Car(bort='164076', location=park, contract='216644', vin='test-vin'))
     sync.db.session.commit()
     use_client(sync, monkeypatch, applications={org: [dict(incoming(), org_id=org)]})
@@ -669,3 +671,25 @@ def test_station_import_and_closure(sync, monkeypatch, park, org):
     assert park_to_org(park) == org
     monkeypatch.setenv('INCONTROL_CLOSURE_PARKS', '14 парк,Нагорная')
     assert IncontrolRejections.park_enabled(park) == (park == 'Нагорная')
+
+
+def test_import_skips_new_tasks_for_return_only_park(sync, monkeypatch):
+    monkeypatch.setenv('INCONTROL_IMPORT_PARKS', 'Нагорная')
+    monkeypatch.setenv('INCONTROL_RETURNS_ENABLED', '1')
+    monkeypatch.setenv('INCONTROL_RETURN_PARKS', '14 парк')
+    add_car(sync)
+    client = use_client(sync, monkeypatch, applications={1069: [incoming()]})
+    client.fetch_open_applications = Mock(wraps=client.fetch_open_applications)
+    result = sync.incontrol_integration.create_tasks_from_incontrol()
+    assert result['status'] == 'ok'
+    assert [call.args[0] for call in client.fetch_open_applications.call_args_list] == [1069, 1065]
+    assert sync.Task.query.count() == 0
+
+
+def test_empty_import_and_returns_skip_network(sync, monkeypatch):
+    monkeypatch.setenv('INCONTROL_IMPORT_PARKS', '')
+    monkeypatch.setenv('INCONTROL_RETURN_PARKS', '')
+    client = use_client(sync, monkeypatch)
+    client.authenticate = Mock()
+    assert sync.incontrol_integration.create_tasks_from_incontrol()['created'] == 0
+    client.authenticate.assert_not_called()

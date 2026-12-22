@@ -3336,11 +3336,17 @@ class IncontrolIntegration:
         fetch_seconds = write_seconds = 0.0
         created = linked = reopened = skipped = errors = 0
         client = None
-        import_parks = INCONTROL_PARKS
+        configured_import = os.getenv('INCONTROL_IMPORT_PARKS')
+        import_parks = INCONTROL_PARKS if configured_import is None else (
+            {name.strip() for name in configured_import.split(',')} & INCONTROL_PARKS
+        )
         return_parks = set()
         if os.getenv('INCONTROL_RETURNS_ENABLED', '1') == '1':
-            configured_parks = os.getenv('INCONTROL_RETURN_PARKS', ','.join(sorted(import_parks)))
-            return_parks = {name.strip() for name in configured_parks.split(',')} & import_parks
+            configured_parks = os.getenv('INCONTROL_RETURN_PARKS', ','.join(sorted(INCONTROL_PARKS)))
+            return_parks = {name.strip() for name in configured_parks.split(',')} & INCONTROL_PARKS
+        fetch_parks = import_parks | return_parks
+        if not fetch_parks:
+            return {'status': 'ok', 'created': 0, 'linked': 0, 'reopened': 0, 'skipped': 0, 'errors': 0}
         self.application.logger.info('incontrol24: запуск проверки новых заявок из InControl...')
         # Функция вызывается в отдельном app_context планировщика.
         self.db.session.remove()
@@ -3350,7 +3356,9 @@ class IncontrolIntegration:
                 client = self._make_incontrol_client()
                 client.authenticate()
                 applications = []
-                for org_id in ALL_ORGS:
+                for org_id, park in ORG_TO_PARK.items():
+                    if park not in fetch_parks:
+                        continue
                     try:
                         applications.extend(client.fetch_open_applications(org_id))
                     except Exception:
