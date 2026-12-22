@@ -74,16 +74,12 @@ PARK_TO_ORG = {
     'Коньково': 1059,
     '18 парк': 1375,
     'Ясенево': 1375,
+    'Нагатино': 1064,  # ООО «СЭТранс» КАМАЗ-Нагатинская
+    'Нагорная': 1065,
 }
 
-# Парки, которых в incontrol24 нет: у учётной записи всего три организации,
-# Ясенево среди них не значится. Проверять такие борта по всем организациям
-# означало бы тратить по три запроса впустую на каждый.
 PARKS_OUTSIDE_INCONTROL = {}
 
-# Организации без повторов: в PARK_TO_ORG каждая встречается дважды из-за
-# синонимов, и values() дал бы лишние запросы в запасной ветке.
-ALL_ORGS = (1069, 1060, 1059, 1375)
 
 # Размер страницы. Работает только per_page: page_size и limit API молча
 # игнорирует, отвечая 200 и отдавая 10 записей.
@@ -147,7 +143,11 @@ ORG_TO_PARK = {
     1060: 'Красная Пахра',
     1059: '1 парк',
     1375: '18 парк',
+    1064: 'Нагатино',
+    1065: 'Нагорная',
 }
+ALL_ORGS = tuple(ORG_TO_PARK)
+INCONTROL_PARKS = frozenset(ORG_TO_PARK.values())
 
 
 SERVICE_WORK_NAME = 'Заявка на сервисное обслуживание'
@@ -1909,7 +1909,7 @@ class CompletionChecks:
 
     def required(self, task):
         """Определить, нужна ли проверка InControl для заявки этого парка."""
-        return self.enabled() and task.park in ('1 парк', '14 парк', 'Красная Пахра', '18 парк') and not self.paused(task)
+        return self.enabled() and task.park in INCONTROL_PARKS and not self.paused(task)
 
     @staticmethod
     def paused(task):
@@ -2082,7 +2082,7 @@ class CompletionChecks:
     def consume(self, task, check_id):
         """Вызывается под блокировкой Task и в транзакции её закрытия."""
         if not self.required(task):
-            if task.park in ('1 парк', '14 парк', 'Красная Пахра', '18 парк'):
+            if task.park in INCONTROL_PARKS:
                 return 'Проверка InControl выключена. Проверку пропустить нельзя. Включите интеграцию и повторите закрытие.'
             return None
         job = self.model.query.filter_by(
@@ -3336,8 +3336,7 @@ class IncontrolIntegration:
         fetch_seconds = write_seconds = 0.0
         created = linked = reopened = skipped = errors = 0
         client = None
-        import_parks = {'14 парк', '1 парк', 'Красная Пахра', '18 парк'}
-        import_orgs = [org for org, park in ORG_TO_PARK.items() if park in import_parks]
+        import_parks = INCONTROL_PARKS
         return_parks = set()
         if os.getenv('INCONTROL_RETURNS_ENABLED', '1') == '1':
             configured_parks = os.getenv('INCONTROL_RETURN_PARKS', ','.join(sorted(import_parks)))
@@ -3351,7 +3350,7 @@ class IncontrolIntegration:
                 client = self._make_incontrol_client()
                 client.authenticate()
                 applications = []
-                for org_id in import_orgs:
+                for org_id in ALL_ORGS:
                     try:
                         applications.extend(client.fetch_open_applications(org_id))
                     except Exception:
