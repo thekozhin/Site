@@ -46,7 +46,7 @@ def park_from_site(location):
 
 def normalize_contract(value):
     text = _text(value)
-    if re.fullmatch(r'МГТ\s*0173200001419001670\s+от\s+30\.01\.2020', text, re.I):
+    if re.fullmatch(r'(?:МГТ\s*)?0173200001419001670\s+от\s+30\.01\.2020', text, re.I):
         return '1670'
     return text
 
