@@ -3466,18 +3466,22 @@ class IncontrolIntegration:
                         continue
                     if service:
                         kinds = set()
+                        extras = []
                         for child_id in linked_task_ids(fresh) or info['linked_ids']:
                             child = client.get_task_by_id(child_id, info['org_id'])
                             if not child or child.get('stage') == 'denied':
                                 continue
                             text = format_child_description(child)
-                            if re.match(r'ДОП\b', text, re.IGNORECASE):
-                                continue
-                            kinds.update(match[0][-1] for match in MAINTENANCE_CLOSURE.finditer(text))
+                            name = ((child.get('type_work') or {}).get('work_name') or '').strip()
+                            matches = MAINTENANCE_CLOSURE.findall(name or text)
+                            if matches:
+                                kinds.update(match[-1] for match in matches)
+                            elif text:
+                                extras.append(text)
                         if len(kinds) != 1:
                             skipped += 1
                             continue
-                        description = 'ТО-' + kinds.pop()
+                        description = '\n'.join(['ТО-' + kinds.pop(), *extras])
                     else:
                         description = client.build_description_from_linked(info.get('linked_ids'), info.get('org_id'))
                         description = description or info.get('work_name') or 'Заявка InControl'

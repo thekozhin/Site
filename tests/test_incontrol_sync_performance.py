@@ -699,10 +699,14 @@ def test_empty_import_and_returns_skip_network(sync, monkeypatch):
 def test_service_import(sync, monkeypatch, kind, scheduled):
     add_car(sync)
     info = incoming()
-    info.update(work_name='Заявка на сервисное обслуживание', linked_ids=['1', '2'])
+    info.update(work_name='Заявка на сервисное обслуживание', linked_ids=['1', '2', '3'])
     client = use_client(sync, monkeypatch, applications={1069: [info]})
     names = {123: info['work_name'], '1': 'ДОП', '2': f'{kind} Камаз6282' if kind else 'ДОП'}
-    client.get_task_by_id = lambda key, org: {'type_work': {'work_name': names[key]}}
+    names['3'] = 'Кузовные работы'
+    details = {'1': 'Проверить двери при ТО-1', '3': 'Передний бампер'}
+    client.get_task_by_id = lambda key, org: {
+        'type_work': {'work_name': names[key]}, 'task_description': details.get(key),
+    }
     if scheduled:
         sync.db.session.add(sync.TOSchedule(date=incontrol_now().date(), day_of_week='Пн',
                                             bort=info['board'], park='14 парк', to_type=kind))
@@ -712,5 +716,8 @@ def test_service_import(sync, monkeypatch, kind, scheduled):
     assert result['created'] == int(bool(kind) and not scheduled)
     if result['created']:
         task = sync.Task.query.one()
-        assert (task.description, task.tag, task.incontrol_task_id) == (kind, 'to', 123)
+        assert (task.tag, task.incontrol_task_id) == ('to', 123)
+        assert task.description.splitlines() == [
+            kind, 'ДОП, Проверить двери при ТО-1', 'Кузовные работы, Передний бампер',
+        ]
         assert sync.incontrol_integration.create_tasks_from_incontrol()['created'] == 0
