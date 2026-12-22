@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime, timedelta
+from threading import Event
 from io import BytesIO
 from unittest.mock import Mock
 
@@ -49,7 +50,23 @@ def page(app_ctx, monkeypatch):
         s.update(_user_id=str(user.id), _fresh=True, selected_park=PARK, available_parks=[PARK])
     api = Mock()
     monkeypatch.setattr(m, 'incontrol_integration', api)
-    return client, api
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        monkeypatch.setattr(m, 'eto_pool', pool)
+        yield client, api
+
+
+def submit(client, items):
+    return client.post('/eto/complete?date=2026-12-22', json=dict(park=PARK, items=items))
+
+
+def wait_for_job(m):
+    m.eto_pool.submit(lambda: None).result(timeout=5)
+    m.db.session.expire_all()
+
+
+def status_url(response):
+    return f"/eto/jobs/{response.json['id']}?date=2026-12-22"
 
 
 def test_list_and_import(page):
@@ -77,9 +94,11 @@ def test_finish(page, app_ctx, monkeypatch, km):
     checked['additional_fields'][0]['value'] = km or None
     flow.task.side_effect = [task(), checked]
     flow.phase_ids.return_value = {'выполнено': 4}
-    response = client.post('/eto/complete/22548606?date=2026-12-22',
-                           data=dict(park=PARK, board='461325', km=km))
-    assert response.json == {'ok': True}
+    response = submit(client, [dict(id=22548606, board='461325', km=km)])
+    assert response.status_code == 202
+    wait_for_job(app_ctx)
+    result = client.get(status_url(response)).json
+    assert not result['active'] and result['processed'] == 1 and not result['errors']
     patch = {'phase_id': 4}
     if km:
         patch['additional_fields'] = [dict(id=363, value=int(km))]
@@ -88,7 +107,7 @@ def test_finish(page, app_ctx, monkeypatch, km):
 
 def test_refuse_changed_park(page):
     client, api = page
-    assert client.post('/eto/complete/1?date=2026-12-22', data=dict(park='1 парк')).status_code == 409
+    assert client.post('/eto/complete?date=2026-12-22', json=dict(park='1 парк')).status_code == 409
     api.personal_client.assert_not_called()
 
 
@@ -101,3 +120,64 @@ def test_refuse_changed_tasks():
         with pytest.raises(eto.RejectionError):
             eto.complete(flow, 22548606, DAY, 10, '')
     flow.request.assert_not_called()
+
+
+def test_background_progress_and_duplicate(page, app_ctx, monkeypatch):
+    client, api = page
+    start, resume = Event(), Event()
+    monkeypatch.setattr(app_ctx, 'ensure_session', Mock())
+    monkeypatch.setitem(app_ctx.application.extensions['incontrol_accounts'], 'remember_auth', Mock())
+    monkeypatch.setattr(app_ctx, 'RejectionFlow', Mock())
+    calls = []
+
+    def close(flow, ident, day, km, original):
+        calls.append((ident, km))
+        if ident == 1:
+            start.set()
+            assert resume.wait(5)
+        else:
+            raise eto.RejectionError('Ошибка этапа')
+
+    monkeypatch.setattr(eto, 'complete', close)
+    items = [dict(id=1, board='461325', km='42'), dict(id=2, board='461326')]
+    try:
+        response = submit(client, items)
+        assert response.status_code == 202 and start.wait(2)
+        assert submit(client, items).status_code == 409
+        assert client.get(status_url(response)).json['active']
+        api._make_incontrol_client.return_value._get.return_value = dict(results=[])
+        assert '"active": true' in client.get('/eto?date=2026-12-22').get_data(as_text=True)
+    finally:
+        resume.set()
+    wait_for_job(app_ctx)
+    status = client.get(status_url(response)).json
+    assert not status['active'] and status['processed'] == 2
+    assert status['errors'] == {'2': 'Ошибка этапа'}
+    assert calls == [(1, 42), (2, None)]
+    other = app_ctx.User(username='second', password='test', company='Сетранс', allowed_parks=[PARK])
+    app_ctx.db.session.add(other)
+    app_ctx.db.session.commit()
+    with client.session_transaction() as session:
+        session['_user_id'] = str(other.id)
+    app_ctx.db.session.remove()
+    from flask import g
+    g.pop('_login_user', None)
+    assert client.get(status_url(response)).status_code == 404
+
+
+def test_stale_job(page, app_ctx):
+    client, api = page
+    job = app_ctx.EtoJob(user_id=1, park=PARK, day=DAY, items=[], active=True,
+                          updated=datetime.utcnow() - timedelta(minutes=10))
+    app_ctx.db.session.add(job)
+    app_ctx.db.session.commit()
+    status = client.get(f'/eto/jobs/{job.id}?date=2026-12-22').json
+    assert not status['active'] and 'прервана' in status['message']
+
+
+def test_invalid_batch(page):
+    client, api = page
+    item = dict(id=1, board='461325')
+    for batch in [[], [item, item], [item, dict(id=2, board='1', km='-1')]]:
+        assert submit(client, batch).status_code == 400
+    api.personal_client.assert_not_called()

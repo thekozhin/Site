@@ -17,7 +17,8 @@
 </style>
 {% endblock %}
 {% block body %}
-<div class="eto-page" id="eto-page" data-park="{{ selected_park }}" data-import="{{ url_for('eto_import') }}">
+<div class="eto-page" id="eto-page" data-park="{{ selected_park }}" data-start="{{ url_for('eto_complete', date=day) }}"
+     data-import="{{ url_for('eto_import') }}">
     <form class="eto-tools mb-3" method="get">
         <h1 class="h3 mb-0">ЕТО</h1>
         <input type="date" name="date" aria-label="Дата создания заявки" class="form-control w-auto" required value="{{ day }}">
@@ -29,6 +30,12 @@
         <button type="button" class="btn btn-outline-primary ms-auto" id="eto-upload">Загрузить из Excel</button>
         {% endif %}
     </form>
+    <script type="application/json" id="eto-initial">{{ job|tojson }}</script>
+    <div id="eto-job" class="alert alert-info" role="status" hidden>
+        <div id="eto-summary"></div>
+        <progress class="w-100" id="eto-progress"></progress>
+        <details id="eto-errors" hidden><summary>Ошибки закрытия</summary><ul class="mb-0"></ul></details>
+    </div>
     {% if error %}
     <div class="alert alert-warning">{{ error }}</div>
     {% elif not rows %}
@@ -49,7 +56,7 @@
                 <thead><tr><th></th><th>Борт</th><th>Пробег, км</th><th>VIN</th><th>Госномер</th><th>Заявка InControl</th></tr></thead>
                 <tbody>
                 {% for row in rows %}
-                <tr data-board="{{ row.board }}" data-url="{{ url_for('eto_complete', task_id=row.id, date=day) }}">
+                <tr data-board="{{ row.board }}" data-id="{{ row.id }}">
                     <td><input type="checkbox" aria-label="Выбрать ID{{ row.id }}"></td>
                     <td class="fw-bold">{{ row.board }}</td>
                     <td><input class="form-control eto-km" inputmode="numeric" placeholder="Введите пробег"
@@ -66,5 +73,5 @@
     <p class="small text-secondary">Excel (.xlsx) — на первом листе две колонки с заголовками «Борт» и «Пробег, км».</p>
     {% endif %}
 </div>
-<script src="{{ url_for('static', filename='js/eto.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/eto.js', v='2') }}" defer></script>
 {% endblock %}

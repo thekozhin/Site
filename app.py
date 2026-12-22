@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import logging
 from logging.handlers import RotatingFileHandler
 import threading
@@ -3866,7 +3867,8 @@ def eto():
         except Exception as exc:
             application.logger.warning('ЕТО: загрузка не удалась (%s)', type(exc).__name__)
             error = 'Не удалось загрузить заявки InControl. Обновите страницу.'
-    return render_template('eto.html', selected_park=park, day=day.isoformat(),
+    job = last_eto_job(park, day) if park else None
+    return render_template('eto.html', selected_park=park, day=day.isoformat(), job=job.status() if job else None,
                            rows=rows, error=error, blocked=blocked)
 
 
@@ -3885,36 +3887,166 @@ def eto_import():
         return jsonify(error='Не удалось прочитать книгу Excel.'), 400
 
 
-@application.post('/eto/complete/<int:task_id>')
-def eto_complete(task_id):
+class EtoJob(db.Model):
+    __tablename__ = 'eto_jobs'
+    __table_args__ = (
+        db.UniqueConstraint('park', 'day', 'active'),
+        db.Index('eto_owner_day', 'user_id', 'park', 'day', 'id'),
+        {'mysql_charset': 'utf8mb4'},
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, nullable=False)
+    park = db.Column(db.String(100), nullable=False)
+    day = db.Column(db.Date, nullable=False)
+    # NULL позволяет сохранять историю завершённых запусков при уникальности активного.
+    active = db.Column(db.Boolean, nullable=True)
+    items = db.Column(JSON, nullable=False)
+    processed = db.Column(db.Integer, nullable=False, default=0)
+    errors = db.Column(JSON, nullable=False, default=dict)
+    message = db.Column(db.String(255))
+    updated = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    def status(self, *, include_items=True):
+        result = dict(id=self.id, active=bool(self.active), processed=self.processed,
+                      errors=self.errors, message=self.message)
+        if include_items:
+            result.update(items=self.items, url=url_for('eto_status', job_id=self.id, date=self.day.isoformat()))
+        return result
+
+
+eto_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix='eto')
+eto_slots = threading.BoundedSemaphore(3)
+
+
+@application.cli.command('init-eto-jobs')
+def init_eto_jobs():
+    EtoJob.__table__.create(bind=db.engine, checkfirst=True)
+
+
+def eto_jobs(park, day):
+    # Passenger не запускает db.create_all() при обновлении приложения.
+    EtoJob.__table__.create(bind=db.engine, checkfirst=True)
+    jobs = EtoJob.query.filter_by(park=park, day=day)
+    expire_stale_eto(jobs)
+    return jobs
+
+
+def expire_stale_eto(jobs):
+    stale = jobs.filter_by(active=True).filter(EtoJob.updated < datetime.utcnow() - timedelta(minutes=5))
+    stale.update(dict(active=None, message='Обработка прервана. Сверьте оставшиеся заявки с InControl.'))
+    db.session.commit()
+
+
+def last_eto_job(park, day):
+    jobs = eto_jobs(park, day)
+    return jobs.filter_by(user_id=current_user.id).order_by(EtoJob.id.desc()).first()
+
+
+def save_eto_progress(job_id, **values):
+    changed = EtoJob.query.filter_by(id=job_id, active=True).update(dict(updated=datetime.utcnow(), **values))
+    db.session.commit()
+    return bool(changed)
+
+
+def run_eto_job(job_id):
+    with application.app_context():
+        try:
+            job = db.session.get(EtoJob, job_id)
+            if not job or not job.active or job.processed:
+                return
+            user_id, park, day, items = job.user_id, job.park, job.day, job.items
+            db.session.remove()
+            errors = {}
+            for index, item in enumerate(items):
+                user = db.session.get(User, user_id)
+                integration = incontrol_integration
+                if (not user or user.company != 'Сетранс' or park not in (user.allowed_parks or [])
+                        or not integration.enabled or not integration.rejections.enabled()
+                        or not integration.rejections.park_enabled(park)):
+                    save_eto_progress(job_id, active=None, message='Доступ к завершению ЕТО отключён.')
+                    return
+                client = integration.personal_client(user_id)
+                db.session.remove()
+                try:
+                    ensure_session(client)
+                    remember = application.extensions['incontrol_accounts']['remember_auth']
+                    remember(user_id, client)
+                    db.session.remove()
+                    state = {'park': park, 'board': item['board'], 'remote_id': item['id']}
+                    flow = RejectionFlow(client, state, lambda state: None)
+                    try:
+                        eto_service.complete(flow, item['id'], day, item['km'], item['original'])
+                    except RejectionError as exc:
+                        errors[str(item['id'])] = str(exc)
+                        if exc.status_code == 401:
+                            save_eto_progress(job_id, active=None, processed=index + 1,
+                                              errors=errors, message='Проверьте авторизацию в InControl.')
+                            return
+                    except Exception as exc:
+                        application.logger.warning('ЕТО %s: %s', item['id'], type(exc).__name__)
+                        errors[str(item['id'])] = 'Результат не подтверждён. Проверьте заявку в InControl.'
+                finally:
+                    client.session.close()
+                if not save_eto_progress(job_id, processed=index + 1, errors=errors,
+                                         active=True if index + 1 < len(items) else None):
+                    return
+        except Exception as exc:
+            db.session.rollback()
+            application.logger.warning('ЕТО: остановлен запуск %s (%s)', job_id, type(exc).__name__)
+            reason = str(exc) if isinstance(exc, PersonalAccountError) else 'Обработка прервана. Проверьте подключение к InControl.'
+            save_eto_progress(job_id, active=None, message=reason)
+
+
+@application.post('/eto/complete')
+def eto_complete():
     park = eto_park()
-    if not park or request.form.get('park') != park or 'date' not in request.args:
-        return jsonify(error='Парк или дата изменились. Обновите список.', stop=True), 409
+    body = request.get_json()
+    if not park or not isinstance(body, dict) or body.get('park') != park or 'date' not in request.args:
+        return jsonify(error='Парк или дата изменились. Обновите список.'), 409
     day = eto_day()
     blocked = eto_blocked(park)
     if blocked:
-        return jsonify(error=blocked, stop=True), 403
+        return jsonify(error=blocked), 403
     try:
-        km = eto_service.mileage(request.form.get('km', ''))
-        client = incontrol_integration.personal_client(current_user.id)
-        ensure_session(client)
-        application.extensions['incontrol_accounts']['remember_auth'](current_user.id, client)
+        items = eto_service.batch_items(body.get('items'))
     except eto_service.EtoError as exc:
         return jsonify(error=str(exc)), 400
-    except PersonalAccountError as exc:
-        return jsonify(error=str(exc), stop=True), 403
-    except Exception:
-        return jsonify(error='Не удалось войти в InControl. Проверьте личный аккаунт.', stop=True), 502
+    eto_jobs(park, day)
+    if not eto_slots.acquire(blocking=False):
+        return jsonify(error='Все обработчики ЕТО заняты. Повторите позже.'), 503
+    job_id = None
     try:
-        state = {'park': park, 'board': request.form.get('board'), 'remote_id': task_id}
-        flow = RejectionFlow(client, state, lambda state: None)
-        eto_service.complete(flow, task_id, day, km, request.form.get('original', ''))
-    except RejectionError as exc:
-        return jsonify(error=str(exc), stop=exc.status_code == 401), 400
-    except Exception as exc:
-        application.logger.warning('ЕТО %s: %s', task_id, type(exc).__name__)
-        return jsonify(error='Результат не подтверждён. Проверьте заявку в InControl.'), 502
-    return jsonify(ok=True)
+        job = EtoJob(user_id=current_user.id, park=park, day=day, active=True, items=items)
+        db.session.add(job)
+        db.session.flush()
+        job_id = job.id
+        status = job.status()
+        db.session.commit()
+        future = eto_pool.submit(run_eto_job, job_id)
+    except IntegrityError:
+        eto_slots.release()
+        db.session.rollback()
+        return jsonify(error='Для этого парка и даты уже выполняется закрытие. Обновите страницу.'), 409
+    except Exception:
+        eto_slots.release()
+        db.session.rollback()
+        if job_id is not None:
+            save_eto_progress(job_id, active=None, message='Не удалось запустить обработку.')
+        raise
+    future.add_done_callback(lambda future: eto_slots.release())
+    return jsonify(status), 202
+
+
+@application.get('/eto/jobs/<int:job_id>')
+def eto_status(job_id):
+    park = eto_park()
+    query = EtoJob.query.filter_by(park=park, day=eto_day(), id=job_id, user_id=current_user.id)
+    job = query.first_or_404()
+    if job.active and job.updated < datetime.utcnow() - timedelta(minutes=5):
+        expire_stale_eto(query)
+    response = jsonify(job.status(include_items=False))
+    response.cache_control.no_store = True
+    return response
 
 
 # -----------для сохранения пробега автоматом---------------------

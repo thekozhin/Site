@@ -127,3 +127,23 @@ def complete(flow: RejectionFlow, task_id, day, km, original):
         raise RejectionError('InControl не подтвердил завершение. Проверьте заявку.')
     if km is not None and not any(str(f.get('value')) == str(km) for f in odometer(checked)):
         raise RejectionError('Заявка закрыта, но пробег не подтверждён. Проверьте InControl.')
+
+
+def batch_items(raw):
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 5000:
+        raise EtoError('Выберите от 1 до 5000 заявок.')
+    items = []
+    seen = set()
+    for row in raw:
+        if not isinstance(row, dict):
+            raise EtoError('Неверный формат строки.')
+        ident = row.get('id')
+        board = row.get('board')
+        original = row.get('original', '')
+        if (type(ident) is not int or not 0 < ident < 2**53 or ident in seen
+                or not isinstance(board, str) or not 1 <= len(board.strip()) <= 50
+                or not isinstance(original, str) or len(original) > 20):
+            raise EtoError('Проверьте номера заявок и бортов. Повторы недопустимы.')
+        seen.add(ident)
+        items.append(dict(id=ident, board=board, km=mileage(row.get('km', '')), original=original))
+    return items
