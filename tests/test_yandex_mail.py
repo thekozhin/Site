@@ -616,6 +616,54 @@ def test_inbox_filters_boards_by_park_before_downloading(app_ctx, capsys):
     assert mod.yandex_requests.model.query.one().folder == 'INBOX'
 
 
+@pytest.mark.parametrize('enabled, parks, reuse', [
+    (True, '14 парк', False),
+    (False, 'Нагатино', False),
+    (True, '14 парк, Нагатино', True),
+])
+@pytest.mark.parametrize('number', ['УА160222071', 'УА160222072'])
+def test_mail_respects_incontrol_import_for_open_repairs(app_ctx, monkeypatch, enabled, parks, reuse, number):
+    mod = app_ctx
+    park = 'Нагатино'
+    monkeypatch.setattr(mod.incontrol_integration, 'enabled', enabled)
+    monkeypatch.setenv('INCONTROL_IMPORT_PARKS', parks)
+    mod.db.session.add(mod.Car(bort='164076', location=park))
+    mod.db.session.commit()
+    received = datetime(2026, 11, 20, 11, 20, tzinfo=MOSCOW)
+
+    def deliver(message_id, ticket, defect):
+        mail = fake_mail(received, {message_id: mail_message(message_id, ticket, defects=(defect,))})
+        return mod.yandex_requests.import_requests(mail, ADDRESS, {park: FOLDER}, received.date(), apply=True)
+
+    assert deliver(ORIGINAL_ID, 'УА160222071', 'Стук')['created'] == 1
+    original = mod.Task.query.one()
+    original_id = original.id
+    original.incontrol_task_id = 123
+    mod.db.session.commit()
+    result = deliver('<new@example.org>', number, 'Течь рулевой рейки')
+    link = mod.yandex_requests.model.query.filter_by(message_id='<new@example.org>').one()
+    assert (link.task_id == original_id) is reuse
+    if not reuse:
+        assert result['created'] == 1
+        assert mod.db.session.get(mod.Task, original_id).description == 'Стук'
+        assert mod.db.session.get(mod.Task, link.task_id).author_open == MAIL_TASK_AUTHOR
+        assert mod.Task.query.count() == 2
+
+
+def test_disabled_import_ignores_incontrol_author_without_id(app_ctx, monkeypatch):
+    mod = app_ctx
+    monkeypatch.setattr(mod.incontrol_integration, 'enabled', True)
+    monkeypatch.setenv('INCONTROL_IMPORT_PARKS', '')
+    mod.db.session.add(mod.Car(bort='164076', location=PARK))
+    mod.db.session.add(mod.Task(board_number='164076', park=PARK, status='in_repair',
+                                author_open='InControl', description='Стук'))
+    mod.db.session.commit()
+    received = datetime(2026, 11, 20, 11, 20, tzinfo=MOSCOW)
+    mail = fake_mail(received, {ORIGINAL_ID: mail_message(ORIGINAL_ID, 'УА160222071')})
+    result = mod.yandex_requests.import_requests(mail, ADDRESS, {PARK: FOLDER}, received.date(), apply=True)
+    assert result['created'] == 1
+
+
 def test_import_distinguishes_repair_numbers_and_skips_replies(app_ctx, caplog):
     mod = app_ctx
     mod.db.session.add(mod.Car(bort='164076', location=PARK))

@@ -1298,9 +1298,10 @@ class MailReconciliationIndex:
 
 
 class YandexRequests:
-    def __init__(self, app, db, Task, Car, Elcar):
+    def __init__(self, app, db, Task, Car, Elcar, *, incontrol_import_parks):
         """Подключить модель, пул отправки, команды Flask и функцию для шаблонов."""
         self.app, self.db, self.Task = app, db, Task
+        self.incontrol_import_parks = incontrol_import_parks
         self.vehicle_models = (Car, Elcar)
         self.reply_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='yandex-mail-reply')
         self.reply_slots = BoundedSemaphore(8)
@@ -1795,8 +1796,15 @@ class YandexRequests:
                 return 'unknown_board'
             received_at = original.received_at.astimezone(MOSCOW).replace(tzinfo=None)
             ticket_links = self._ticket_links(mailbox, park, ticket.ticket_number)
-            existing = ticket_links.first()
             active_repairs = active_repairs_for_board(self.Task, ticket.board_number).with_for_update().all()
+            if park not in self.incontrol_import_parks():
+                # Старая почтовая привязка тоже может вести к открытой заявке InControl.
+                excluded = {row.id for row in active_repairs if row.park == park
+                            and (row.incontrol_task_id is not None or row.author_open == 'InControl')}
+                if excluded:
+                    active_repairs = [row for row in active_repairs if row.id not in excluded]
+                    ticket_links = ticket_links.filter(self.model.task_id.notin_(excluded))
+            existing = ticket_links.first()
             same_board = [row for row in active_repairs if (row.park, row.board_number) == (park, ticket.board_number)]
             service_kind = maintenance_kind(ticket.description)
             if existing is not None:
