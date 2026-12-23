@@ -1718,7 +1718,10 @@ def index():
 
     # Борта, по которым у заказчика в incontrol24 есть открытая заявка.
     # Читаем только кеш - наружу страница не ходит.
-    incontrol_boards = incontrol_integration.get_incontrol_boards(board_numbers)
+    incontrol_boards = (
+        incontrol_integration.get_incontrol_boards(board_numbers)
+        if selected_park in incontrol_integration.import_parks() else set()
+    )
 
     # 8. Расчет заявок за смену (08:00 - 08:00)
     excluded_patterns = ['линии', 'линию', 'линия', 'предоставлен', 'кузовном']

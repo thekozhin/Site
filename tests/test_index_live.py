@@ -32,6 +32,30 @@ def refresh(client, query=''):
     return client.get('/' + query, headers={'X-Index-Refresh': '1'})
 
 
+@pytest.mark.parametrize('enabled, parks, expected', [
+    (True, '14 парк', 0),
+    (True, '14 парк, Нагатино', 2),
+    (False, 'Нагатино', 0),
+])
+def test_incontrol_badges_follow_park_import_on_page_and_refresh(index_client, monkeypatch, enabled, parks, expected):
+    mod, client, user_id = index_client
+    monkeypatch.setattr(mod.incontrol_integration, 'enabled', enabled)
+    monkeypatch.setenv('INCONTROL_IMPORT_PARKS', parks)
+    mod.db.session.get(mod.User, user_id).allowed_parks = ['Нагатино']
+    for board in ('160706', '163014'):
+        mod.db.session.add(mod.Task(board_number=board, park='Нагатино', status='in_repair',
+                                   description='Ремонт', tag='waiting', type_ts='Автобус'))
+        mod.db.session.add(mod.incontrol_integration.status_model(
+            board_number=board, work_name='Заявка на ремонт', has_open=True, checked_at=incontrol_now()))
+    mod.db.session.commit()
+    with client.session_transaction() as sess:
+        sess['available_parks'] = ['Нагатино']
+        sess['selected_park'] = 'Нагатино'
+    for html in (client.get('/').text, refresh(client).get_json()['tasks_html']):
+        assert '160706' in html and '163014' in html
+        assert html.count('class="incontrol-badge"') == expected
+
+
 def test_full_page_has_persistent_forms_and_refresh_containers(index_client):
     _, client, _ = index_client
     html = client.get('/').get_data(as_text=True)
