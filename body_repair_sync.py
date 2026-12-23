@@ -649,9 +649,14 @@ def _sheet_columns(rows, config):
     def normalized(value):
         return re.sub(r'\s+', ' ', str(value or '').strip().casefold().replace('ё', 'е'))
     headers = [normalized(value) for value in (rows[0] if rows else [])]
+    # На листах после заголовка может идти пояснение в скобках.
+    ready_title = 'дата готовности тс'
+    headers = [ready_title if header.partition('(')[0].strip() == ready_title else header
+               for header in headers]
     columns = {name: config[name] for name in ('status_col', 'work_order_col', 'reason_col')}
     names = {'status_col': 'статус', 'work_order_col': 'заказ-наряд', 'reason_col': 'комментарий сэтранс'}
     names['request_date_col'] = 'дата подачи заявки в сэтранс'
+    names['ready_date_col'] = ready_title
     for key, title in names.items():
         matches = [index for index, header in enumerate(headers) if header == title]
         if len(matches) > 1:
@@ -732,6 +737,7 @@ def _sync_one_sheet(spreadsheet, config, worksheet, park=PARK_NAME):
             updated_count += 1
 
     date_col = columns.get('request_date_col')
+    ready_date_col = columns.get('ready_date_col')
     if date_col is not None:
         for link in active_rows.keys() | ready_links:
             repair = records_by_link.get(link)
@@ -779,6 +785,16 @@ def _sync_one_sheet(spreadsheet, config, worksheet, park=PARK_NAME):
 
         if repair.is_completed:
             outbound_status = 'Готов'
+            if ready_date_col is not None and repair.completed_at:
+                current_date = _cell(row, ready_date_col)
+                completed = repair.completed_at.date()
+                # При входящем «Готов» дата в Google точнее времени синхронизации.
+                # При новом завершении заменяем старую дату прошлого ремонта.
+                if not current_date or (link not in ready_links and not _date_cell_matches(current_date, completed)):
+                    updates.append({
+                        'range': rowcol_to_a1(row_number, ready_date_col + 1),
+                        'values': [[completed.strftime('%d.%m.%Y')]],
+                    })
         elif repair.reopen_pending:
             outbound_status = STATUS_TO_SHEET.get(repair.repair_status, 'В работе')
             reopened_records.append(repair)
@@ -791,7 +807,8 @@ def _sync_one_sheet(spreadsheet, config, worksheet, park=PARK_NAME):
             if _cell(row, status_col) != outbound_status:
                 updates.append({'range': rowcol_to_a1(row_number, status_col + 1), 'values': [[outbound_status]]})
 
-        if date_col != 8 and repair.started_at and not _date_cell_matches(_cell(row, 8), repair.started_at):
+        if (8 not in columns.values() and repair.started_at
+                and not _date_cell_matches(_cell(row, 8), repair.started_at)):
             updates.append({
                 'range': rowcol_to_a1(row_number, 9),
                 'values': [[repair.started_at.strftime('%d.%m.%Y')]],
