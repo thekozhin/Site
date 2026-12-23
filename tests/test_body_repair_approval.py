@@ -69,12 +69,17 @@ def test_counter_counts_all_active_requests_in_current_park_on_both_tabs(body_pa
 def test_checked_flag_is_rendered_and_preserved_on_completion(body_page):
     mod, body, client, ids, token = body_page
     post_approval(body_page, ids[0], {'is_approved': '1'})
-    response = client.post(f'/body-repair/{ids[0]}/complete', headers={'X-CSRFToken': token})
+    response = client.post(f'/body-repair/{ids[0]}/complete', data={'amount': '123,45'}, headers={'X-CSRFToken': token})
     assert response.status_code == 302
     html = client.get('/body-repair?tab=ready').get_data(as_text=True)
-    checkbox = re.search(r'<input[^>]*aria-label="Заявка по борту 164001 согласована"[^>]*>', html)[0]
-    assert 'checked' in checkbox
-    assert 'disabled' in checkbox
+    checkbox = re.search(r'<input[^>]*aria-label="СБИС по борту 164001"[^>]*>', html)[0]
+    assert 'checked' not in checkbox
+    assert 'disabled' not in checkbox
+    assert 'tab=in_work' in response.location
+    assert '123,45' in html
+    assert 'Дата завершения' in html
+    header = html.split('<thead>')[1].split('</thead>')[0]
+    assert 'СГЛ' not in header and 'Дата начала' not in header and 'Статус' not in header
     assert f'/body-repair/{ids[0]}/approval' not in html
     # Вторая активная запись 164001 остаётся — счётчик бортов не уменьшается.
     assert 'id="bodyRepairCount">2</strong>' in html
@@ -112,7 +117,7 @@ def test_empty_park_count_is_zero(body_page):
         sess['selected_park'] = None
     html = client.get('/body-repair').get_data(as_text=True)
     assert 'id="bodyRepairCount">0</strong>' in html
-    assert 'colspan="10"' in html
+    assert 'colspan="11"' in html
 
 
 def test_google_sync_preserves_local_approval(body_page, monkeypatch):
@@ -258,7 +263,7 @@ def test_failed_google_write_keeps_reopened_record_in_work(body_page, monkeypatc
 def test_completing_again_cancels_pending_reopen(body_page, monkeypatch):
     mod, body, client, ids, token = body_page
     prepare_reopened_google_record(body_page, monkeypatch)
-    response = client.post(f'/body-repair/{ids[3]}/complete', headers={'X-CSRFToken': token})
+    response = client.post(f'/body-repair/{ids[3]}/complete', data={'amount': '123,45'}, headers={'X-CSRFToken': token})
     assert response.status_code == 302
     mod.db.session.expire_all()
     record = mod.db.session.get(body.BodyRepair, ids[3])
@@ -407,3 +412,61 @@ def test_missing_status_header_stops_sync_before_import(body_page,monkeypatch):
         def get_all_values(self):return [['Бортовой номер','Неизвестная структура']]
     monkeypatch.setattr(body,'_get_links_by_row',lambda *a:{})
     with pytest.raises(ValueError,match='Статус'):body._sync_one_sheet(object(),body.SHEET_CONFIGS[0],Worksheet())
+
+
+@pytest.mark.parametrize('amount', ['', '-1', '1.999', 'NaN', '1000000000000'])
+def test_invalid_amount_keeps_repair_open(body_page, amount):
+    mod, body, client, ids, token = body_page
+    client.post(f'/body-repair/{ids[0]}/complete', data={'amount': amount, 'csrf_token': token})
+    mod.db.session.expire_all()
+    assert not mod.db.session.get(body.BodyRepair, ids[0]).is_completed
+
+
+def test_sbis_and_ready_export(body_page):
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    mod, body, client, ids, token = body_page
+    record = mod.db.session.get(body.BodyRepair, ids[0])
+    record.work_order, record.vin = 'ZN-1', 'TESTVIN'
+    mod.db.session.commit()
+    data = {'csrf_token': token, 'sbis': '1'}
+    url = f'/body-repair/{record.id}'
+    assert client.post(url + '/sbis', data=data).status_code == 400
+    client.post(url + '/complete', data={'amount': '1245.67', 'csrf_token': token})
+    assert 'tab=ready' in client.post(url + '/sbis', data=data).location
+    mod.db.session.expire_all()
+    assert record.sbis and not record.is_approved
+    client.post(url + '/sbis', data={'csrf_token': token})
+    mod.db.session.expire_all()
+    assert not record.sbis
+    book = load_workbook(BytesIO(client.get('/body-repair/export.xlsx').data))
+    rows = list(book['Готовые'].values)
+    assert rows[0][:4] == ('Заказ-наряд', 'Гаражный номер', 'ВИН номер', 'Сумма')
+    assert rows[1][:5] == ('ZN-1', '164001', 'TESTVIN', 1245.67, 'Ремонт')
+    assert book['В работе']['A1'].value == 'Бортовой'
+
+
+@pytest.mark.parametrize('index,col', [(0, 8), (1, 9)])
+def test_request_date_is_read_only_on_both_sheets(body_page, monkeypatch, index, col):
+    mod, body, _, ids, _ = body_page
+    record = mod.db.session.get(body.BodyRepair, ids[0])
+    record.source_link = 'https://example.test/repair/date'
+    mod.db.session.commit()
+    headers, row = [''] * 16, [''] * 16
+    headers[col], headers[13] = 'Дата подачи заявки\nв СЭТранс', 'Статус'
+    row[5], row[7], row[col], row[13] = '164001', 'Теплый Стан', '01.02.2026', 'В работе'
+
+    class Worksheet:
+        def get_all_values(self):
+            return [headers, row]
+
+        def batch_update(self, updates, **kwargs):
+            assert all(update['range'] != body.rowcol_to_a1(2, col + 1) for update in updates)
+
+    monkeypatch.setattr(body, '_get_links_by_row', lambda *args: {2: record.source_link})
+    body._sync_one_sheet(object(), body.SHEET_CONFIGS[index], Worksheet())
+    assert record.request_date == date(2026, 2, 1)
+    row[col], row[13] = '2026-03-10', 'Готов'
+    body._sync_one_sheet(object(), body.SHEET_CONFIGS[index], Worksheet())
+    assert record.request_date == date(2026, 3, 10)
