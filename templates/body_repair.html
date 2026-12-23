@@ -84,20 +84,29 @@
         </div>
     {% endif %}
 
+    {% set ready = active_tab == 'ready' %}
+    {% macro date_cell(value, format='%d.%m.%Y') %}
+        <td class="text-nowrap" data-sort="{{ value.isoformat() if value else '' }}">{{ value.strftime(format) if value else '—' }}</td>
+    {% endmacro %}
     <div class="table-responsive body-repair-table-scroll" tabindex="0" aria-label="Заявки кузовного ремонта">
         <table class="journal-table body-journal-table">
             <thead>
             <tr>
-                <th class="text-center" scope="col" title="Согласовано">СГЛ</th>
+                <th class="text-center" scope="col" title="{{ 'СБИС' if ready else 'Согласовано' }}">{{ 'СБИС' if ready else 'СГЛ' }}</th>
                 <th scope="col">Борт</th>
+                <th title="Дата подачи заявки в СЭТранс">Дата заявки</th>
                 <th>Заказ-наряд</th>
+                {% if ready %}<th>Сумма, ₽</th>{% endif %}
                 <th>Причина обращения</th>
+                {% if not ready %}
                 <th>Статус</th>
                 <th>Дата начала</th>
+                {% endif %}
                 <th>Примечание</th>
                 <th>Вид ремонта</th>
-                <th scope="col"><span class="visually-hidden">Ссылка на источник</span></th>
-                {% if active_tab == 'in_work' %}<th>Действие</th>{% else %}<th>Дата завершения</th>{% endif %}
+                {% if ready %}<th>Дата завершения</th>{% endif %}
+                <th scope="col" data-action><span class="visually-hidden">Ссылка на источник</span></th>
+                <th data-action>Действие</th>
             </tr>
             </thead>
             <tbody>
@@ -116,17 +125,23 @@
                                        onchange="this.form.elements.scroll_y.value=window.scrollY; this.form.requestSubmit()">
                             </form>
                         {% else %}
-                            <input class="form-check-input" type="checkbox" disabled
-                                   {{ 'checked' if repair.is_approved else '' }}
-                                   aria-label="Заявка по борту {{ repair.bort }} согласована"
-                                   title="{{ 'Заявка согласована' if repair.is_approved else 'Согласование не отмечено' }}">
+                            <form method="POST" action="{{ url_for('update_body_repair_sbis', repair_id=repair.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input class="form-check-input" type="checkbox" name="sbis" value="1"
+                                       {{ 'checked' if repair.sbis else '' }}
+                                       aria-label="СБИС по борту {{ repair.bort }}" onchange="this.form.requestSubmit()">
+                            </form>
                         {% endif %}
                     </td>
                     <td class="journal-board-number">{{ repair.bort }}</td>
+                    {{ date_cell(repair.request_date) }}
                     <td>{{ repair.work_order or '—' }}</td>
+                    {% if ready %}
+                    <td class="text-nowrap" data-sort="{{ repair.amount if repair.amount is not none else '' }}">{{ repair.amount|string|replace('.', ',') if repair.amount is not none else '—' }}</td>
+                    {% endif %}
                     <td class="text-break">{{ repair.reason or '—' }}</td>
-                    <td>
-                        {% if active_tab == 'in_work' %}
+                    {% if not ready %}
+                    <td data-sort="{{ statuses.get(repair.repair_status, '') }}">
                             <form method="POST" action="{{ url_for('update_body_repair_status', repair_id=repair.id) }}">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <input type="hidden" name="tab" value="{{ active_tab }}">
@@ -138,11 +153,12 @@
                                     {% endfor %}
                                 </select>
                             </form>
-                        {% else %}{{ statuses.get(repair.repair_status, '—') }}{% endif %}
                     </td>
-                    <td>{{ repair.started_at.strftime('%d.%m.%Y') if repair.started_at else '—' }}</td>
+                    {{ date_cell(repair.started_at) }}
+                    {% endif %}
                     <td class="text-break journal-secondary">{{ repair.note or '—' }}</td>
                     <td>{{ repair_types.get(repair.repair_type, '—') }}</td>
+                    {% if ready %}{{ date_cell(repair.completed_at, '%d.%m.%Y %H:%M') }}{% endif %}
                     <td>{% if repair.source_link %}<a href="{{ repair.source_link }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary" title="Открыть источник" aria-label="Открыть источник"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>{% endif %}</td>
                     <td>
                         {% if active_tab == 'in_work' %}
@@ -156,14 +172,13 @@
                                     data-note="{{ repair.note or '' }}" data-repair-type="{{ repair.repair_type }}">
                                 <i class="bi bi-pencil-square"></i>
                             </button>
-                            <form method="POST" action="{{ url_for('complete_body_repair', repair_id=repair.id) }}">
-                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                <button class="btn btn-sm btn-outline-primary" type="submit">Завершить</button>
-                            </form>
+                            <button class="btn btn-sm btn-outline-primary" type="button"
+                                    data-bs-toggle="modal" data-bs-target="#completeRepair"
+                                    data-url="{{ url_for('complete_body_repair', repair_id=repair.id) }}"
+                                    data-bort="{{ repair.bort }}" data-amount="{{ repair.amount if repair.amount is not none else '' }}">Завершить</button>
                             </div>
                         {% else %}
                             <div class="journal-row-actions">
-                                <span class="text-nowrap">{{ repair.completed_at.strftime('%d.%m.%Y %H:%M') if repair.completed_at else '—' }}</span>
                                 <form method="POST" action="{{ url_for('reopen_body_repair', repair_id=repair.id) }}">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <button class="btn btn-sm btn-outline-primary"
@@ -178,7 +193,7 @@
                     </td>
                 </tr>
             {% else %}
-                <tr><td colspan="10" class="text-center text-muted py-4">
+                <tr><td colspan="11" class="text-center text-muted py-4">
                     {{ 'Нет готовых кузовных ремонтов.' if active_tab == 'ready' else 'В выбранном парке пока нет бортов в кузовном ремонте.' }}
                 </td></tr>
             {% endfor %}
@@ -188,6 +203,25 @@
 </section>
 
 {% if active_tab == 'in_work' %}
+<div class="modal fade" id="completeRepair" tabindex="-1" aria-labelledby="completeTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" method="POST" id="completeForm">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="modal-header">
+                <h5 class="modal-title" id="completeTitle">Завершить ремонт борта <span id="completeBoard"></span></h5>
+            </div>
+            <div class="modal-body">
+                <label class="form-label" for="repairAmount">Сумма заказ-наряда, ₽</label>
+                <input class="form-control" id="repairAmount" name="amount" inputmode="decimal" required
+                       pattern="[0-9]{1,12}([.,][0-9]{1,2})?" placeholder="12500,50" title="До 12 цифр и до двух знаков после запятой">
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="submit" class="btn btn-primary">Завершить</button>
+            </div>
+        </form>
+    </div>
+</div>
 <div class="modal fade" id="editBodyRepairModal" tabindex="-1" aria-labelledby="editBodyRepairModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <form class="modal-content" id="editBodyRepairForm" method="POST" onsubmit="this.elements.scroll_y.value=window.scrollY">
@@ -214,6 +248,15 @@
     </div>
 </div>
 <script>
+    const completeModal = document.getElementById('completeRepair');
+    completeModal.addEventListener('show.bs.modal', event => {
+        const data = event.relatedTarget.dataset;
+        const form = document.getElementById('completeForm');
+        form.action = data.url;
+        form.elements.amount.value = data.amount.replace('.', ',');
+        document.getElementById('completeBoard').textContent = data.bort;
+    });
+    completeModal.addEventListener('shown.bs.modal', () => document.getElementById('repairAmount').focus());
     const bodyRepairEditUrl = {{ url_for('update_body_repair', repair_id=0)|tojson }};
     document.getElementById('editBodyRepairModal').addEventListener('show.bs.modal', function (event) {
         const button = event.relatedTarget;
@@ -232,12 +275,43 @@
 {% endif %}
 <script>
     const bodyRepairTable = document.querySelector('.body-repair-table-scroll');
+    const repairRows = bodyRepairTable.querySelector('tbody');
+    const repairCollator = new Intl.Collator('ru', {numeric: true, sensitivity: 'base'});
+    const repairHeaders = bodyRepairTable.querySelectorAll('thead th:not([data-action])');
+    repairHeaders.forEach(header => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'border-0 bg-transparent p-0 text-reset fw-bold';
+        const label = header.dataset.label = header.textContent;
+        button.textContent = label + ' ↕';
+        header.replaceChildren(button);
+        button.addEventListener('click', () => {
+            const direction = header.getAttribute('aria-sort') === 'ascending' ? -1 : 1;
+            repairHeaders.forEach(item => {
+                item.removeAttribute('aria-sort');
+                item.firstChild.textContent = item.dataset.label + ' ↕';
+            });
+            header.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
+            button.textContent = label + (direction === 1 ? ' ↑' : ' ↓');
+            const rows = Array.from(repairRows.rows).filter(row => row.cells.length > 1).map(row => {
+                const cell = row.cells[header.cellIndex];
+                const checkbox = cell.querySelector('input[type=checkbox]');
+                const value = checkbox ? String(Number(checkbox.checked)) : cell.dataset.sort ?? cell.textContent.trim();
+                return {row, value: value === '—' ? '' : value};
+            });
+            rows.sort((a, b) => {
+                if (!a.value || !b.value) return Number(!a.value) - Number(!b.value);
+                return direction * repairCollator.compare(a.value, b.value);
+            });
+            rows.forEach(({row}) => repairRows.append(row));
+        });
+    });
     const bodyRepairScrollKey = 'body-repair-table-scroll';
     const savedBodyRepairScroll = sessionStorage.getItem(bodyRepairScrollKey);
     sessionStorage.removeItem(bodyRepairScrollKey);
     document.addEventListener('submit', event => {
         const form = event.target;
-        if (bodyRepairTable.contains(form) || form.id === 'editBodyRepairForm') {
+        if (bodyRepairTable.contains(form) || form.id === 'editBodyRepairForm' || form.id === 'completeForm') {
             sessionStorage.setItem(bodyRepairScrollKey, JSON.stringify({
                 page: window.scrollY,
                 table: bodyRepairTable.scrollTop,

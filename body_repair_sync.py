@@ -3,6 +3,7 @@
 import os
 import re
 from datetime import datetime
+from decimal import Decimal
 
 import gspread
 from oauth2client.service_account import ServiceAccountCredentials
@@ -50,6 +51,9 @@ class BodyRepair(db.Model):
     work_order = db.Column(db.String(50), nullable=True)
     reason = db.Column(db.Text, nullable=True)
     repair_status = db.Column(db.String(30), nullable=True, index=True)
+    request_date = db.Column(db.Date)
+    amount = db.Column(db.Numeric(14, 2))
+    sbis = db.Column(db.Boolean, nullable=False, default=False, server_default=text('0'))
     started_at = db.Column(db.Date, nullable=True)
     note = db.Column(db.Text, nullable=True)
     repair_type = db.Column(db.String(30), nullable=True)
@@ -139,6 +143,12 @@ def ensure_body_repair_table():
         )
     if 'source_link' not in column_names:
         missing_columns.append('ADD COLUMN source_link VARCHAR(1000) NULL')
+    if 'request_date' not in column_names:
+        missing_columns.append('ADD COLUMN request_date DATE NULL')
+    if 'amount' not in column_names:
+        missing_columns.append('ADD COLUMN amount DECIMAL(14, 2) NULL')
+    if 'sbis' not in column_names:
+        missing_columns.append('ADD COLUMN sbis BOOLEAN NOT NULL DEFAULT 0')
     if missing_columns:
         with db.engine.begin() as connection:
             for definition in missing_columns:
@@ -306,12 +316,35 @@ def register_body_repair_routes(application):
         selected_park = session.get('selected_park')
         if not selected_park or selected_park not in available_parks:
             abort(403)
-        repair = BodyRepair.query.filter_by(id=repair_id, park=selected_park).first_or_404()
+        repair = BodyRepair.query.filter_by(id=repair_id, park=selected_park).with_for_update().first_or_404()
+        if repair.is_completed:
+            return redirect(url_for('body_repair', tab='in_work'))
+        amount = request.form.get('amount', '').strip().replace(',', '.')
+        if not re.fullmatch(r'[0-9]{1,12}(?:[.][0-9]{1,2})?', amount):
+            flash('Введите сумму заказ-наряда в рублях и копейках, например 12500,50.', 'error')
+            return redirect(url_for('body_repair', tab='in_work'))
+        repair.amount = Decimal(amount)
         repair.is_completed = True
         repair.completed_at = datetime.now(tz)
         repair.reopen_pending = False
         db.session.commit()
         flash(f'Ремонт борта {repair.bort} завершён.', 'success')
+        return redirect(url_for('body_repair', tab='in_work'))
+
+    @application.route('/body-repair/<int:repair_id>/sbis', methods=['POST'])
+    def update_body_repair_sbis(repair_id):
+        if not current_user.is_authenticated:
+            return redirect(url_for('login'))
+        ensure_body_repair_table()
+        park = session.get('selected_park')
+        if not park or park not in session.get('available_parks', []):
+            abort(403)
+        repair = BodyRepair.query.filter_by(id=repair_id, park=park).first_or_404()
+        value = request.form.get('sbis', '0')
+        if not repair.is_completed or value not in ('0', '1'):
+            abort(400)
+        repair.sbis = value == '1'
+        db.session.commit()
         return redirect(url_for('body_repair', tab='ready'))
 
 
@@ -410,7 +443,7 @@ def register_body_repair_routes(application):
         ).order_by(BodyRepair.completed_at.desc(), BodyRepair.bort).all()
 
         workbook = Workbook()
-        columns = [
+        active_columns = [
             ('Бортовой', 'bort'),
             ('ВИН номер', 'vin'),
             ('Номер заказ-наряда', 'work_order'),
@@ -421,10 +454,17 @@ def register_body_repair_routes(application):
             ('Вид ремонта', 'repair_type'),
             ('Ссылка', 'source_link'),
         ]
+        ready_columns = [
+            ('Заказ-наряд', 'work_order'),
+            ('Гаражный номер', 'bort'),
+            ('ВИН номер', 'vin'),
+            ('Сумма', 'amount'),
+            *active_columns[3:],
+        ]
         header_fill = PatternFill(fill_type='solid', fgColor='D9EAF7')
         header_font = Font(bold=True)
 
-        def fill_sheet(sheet, title, records, include_completion_date=False):
+        def fill_sheet(sheet, title, records, columns, include_completion_date=False):
             sheet.title = title
             headers = [label for label, _ in columns]
             if include_completion_date:
@@ -447,6 +487,8 @@ def register_body_repair_routes(application):
                 if include_completion_date:
                     row.append(repair.completed_at.strftime('%d.%m.%Y %H:%M') if repair.completed_at else '')
                 sheet.append(row)
+                if include_completion_date:
+                    sheet.cell(row=sheet.max_row, column=4).number_format = '#,##0.00'
                 link_cell = sheet.cell(row=sheet.max_row, column=len(columns))
                 if repair.source_link:
                     link_cell.hyperlink = repair.source_link
@@ -457,8 +499,8 @@ def register_body_repair_routes(application):
                 width = min(max(max(len(str(cell.value or '')) for cell in cells) + 2, 12), 50)
                 sheet.column_dimensions[cells[0].column_letter].width = width
 
-        fill_sheet(workbook.active, 'В работе', in_work)
-        fill_sheet(workbook.create_sheet(), 'Готовые', ready, include_completion_date=True)
+        fill_sheet(workbook.active, 'В работе', in_work, active_columns)
+        fill_sheet(workbook.create_sheet(), 'Готовые', ready, ready_columns, include_completion_date=True)
 
         output = BytesIO()
         workbook.save(output)
@@ -592,6 +634,16 @@ def _outgoing_value(value):
     return value
 
 
+def _request_date(value):
+    if value:
+        for fmt in ('%d.%m.%Y', '%Y-%m-%d', '%d/%m/%Y', '%m/%d/%Y', '%d.%m.%y'):
+            try:
+                return datetime.strptime(value.split()[0], fmt).date()
+            except ValueError:
+                continue
+    return None
+
+
 def _sheet_columns(rows, config):
     """Определять назначение столбцов по заголовкам, а не по старой позиции."""
     def normalized(value):
@@ -599,6 +651,7 @@ def _sheet_columns(rows, config):
     headers = [normalized(value) for value in (rows[0] if rows else [])]
     columns = {name: config[name] for name in ('status_col', 'work_order_col', 'reason_col')}
     names = {'status_col': 'статус', 'work_order_col': 'заказ-наряд', 'reason_col': 'комментарий сэтранс'}
+    names['request_date_col'] = 'дата подачи заявки в сэтранс'
     for key, title in names.items():
         matches = [index for index, header in enumerate(headers) if header == title]
         if len(matches) > 1:
@@ -608,7 +661,7 @@ def _sheet_columns(rows, config):
         elif key == 'status_col' and any(headers):
             raise ValueError('Колонка «Статус» не найдена: синхронизация остановлена.')
     if len(set(columns.values())) != len(columns):
-        raise ValueError('Колонки статуса, заказ-наряда и причины совпадают: синхронизация остановлена.')
+        raise ValueError('Назначения колонок совпадают: синхронизация остановлена.')
     return columns
 
 
@@ -678,6 +731,14 @@ def _sync_one_sheet(spreadsheet, config, worksheet, park=PARK_NAME):
                 repair.vin = current_vin
             updated_count += 1
 
+    date_col = columns.get('request_date_col')
+    if date_col is not None:
+        for link in active_rows.keys() | ready_links:
+            repair = records_by_link.get(link)
+            if repair:
+                row = rows[row_numbers_by_link[link] - 1]
+                repair.request_date = _request_date(_cell(row, date_col))
+
     now = datetime.now(tz)
     for link in ready_links:
         repair = records_by_link.get(link)
@@ -730,7 +791,7 @@ def _sync_one_sheet(spreadsheet, config, worksheet, park=PARK_NAME):
             if _cell(row, status_col) != outbound_status:
                 updates.append({'range': rowcol_to_a1(row_number, status_col + 1), 'values': [[outbound_status]]})
 
-        if repair.started_at and not _date_cell_matches(_cell(row, 8), repair.started_at):
+        if date_col != 8 and repair.started_at and not _date_cell_matches(_cell(row, 8), repair.started_at):
             updates.append({
                 'range': rowcol_to_a1(row_number, 9),
                 'values': [[repair.started_at.strftime('%d.%m.%Y')]],
