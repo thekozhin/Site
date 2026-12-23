@@ -6820,7 +6820,10 @@ class KtgSnapshot(db.Model):
 from body_repair_sync import register_body_repair_routes
 register_body_repair_routes(application)
 
-yandex_requests = YandexRequests(application, db, Task, Car, Elcar)
+yandex_requests = YandexRequests(
+    application, db, Task, Car, Elcar,
+    incontrol_import_parks=lambda: incontrol_integration.import_parks(),
+)
 
 incontrol_integration = IncontrolIntegration(application, db, Task, Car, Elcar, yandex_requests, run_locked_sync_job, TOSchedule)
 completion_checks = incontrol_integration.checks

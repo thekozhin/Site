@@ -3328,6 +3328,14 @@ class IncontrolIntegration:
         self.rejections.model.query.filter_by(task_id=task_id).delete(synchronize_session=False)
         self.checks.model.query.filter_by(task_id=task_id).delete(synchronize_session=False)
 
+    def import_parks(self):
+        if not self.enabled:
+            return set()
+        configured_import = os.getenv('INCONTROL_IMPORT_PARKS')
+        return INCONTROL_PARKS if configured_import is None else (
+            {name.strip() for name in configured_import.split(',')} & INCONTROL_PARKS
+        )
+
     def create_tasks_from_incontrol(self):
         """Импорт: сетевой обход, короткий отбор, затем сеть и короткая запись."""
         if not self.enabled:
@@ -3337,10 +3345,7 @@ class IncontrolIntegration:
         fetch_seconds = write_seconds = 0.0
         created = linked = reopened = skipped = errors = 0
         client = None
-        configured_import = os.getenv('INCONTROL_IMPORT_PARKS')
-        import_parks = INCONTROL_PARKS if configured_import is None else (
-            {name.strip() for name in configured_import.split(',')} & INCONTROL_PARKS
-        )
+        import_parks = self.import_parks()
         return_parks = set()
         if os.getenv('INCONTROL_RETURNS_ENABLED', '1') == '1':
             configured_parks = os.getenv('INCONTROL_RETURN_PARKS', ','.join(sorted(INCONTROL_PARKS)))
