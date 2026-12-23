@@ -470,3 +470,50 @@ def test_request_date_is_read_only_on_both_sheets(body_page, monkeypatch, index,
     row[col], row[13] = '2026-03-10', 'Готов'
     body._sync_one_sheet(object(), body.SHEET_CONFIGS[index], Worksheet())
     assert record.request_date == date(2026, 3, 10)
+
+
+@pytest.mark.parametrize('index,col,cell', [(0, 12, 'M2'), (1, 11, 'L2'), (1, 8, 'I2')])
+def test_ready_date_sent_with_status(body_page, monkeypatch, index, col, cell):
+    from datetime import datetime
+
+    mod, body, _, ids, _ = body_page
+    record = mod.db.session.get(body.BodyRepair, ids[0])
+    record.source_link = 'https://example.test/repair/complete'
+    record.is_completed = True
+    record.completed_at = datetime(2026, 12, 17, 14, 35)
+    mod.db.session.commit()
+    headers, row = [''] * 16, [''] * 16
+    headers[13] = 'Статус'
+    headers[col] = 'Дата готовности ТС\n(заполняется со статусом "Готов")'
+    row[5], row[7], row[13] = '164001', 'Теплый Стан', 'В работе'
+    updates = []
+
+    class Worksheet:
+        def get_all_values(self):
+            return [headers, row]
+
+        def batch_update(self, batch, **kwargs):
+            updates.extend(batch)
+
+    monkeypatch.setattr(body, '_get_links_by_row', lambda *args: {2: record.source_link})
+
+    def sync():
+        updates.clear()
+        body._sync_one_sheet(object(), body.SHEET_CONFIGS[index], Worksheet())
+        return [item['values'] for item in updates if item['range'] == cell]
+
+    assert sync() == [[['17.12.2026']]]
+    assert {'range': 'N2', 'values': [['Готов']]} in updates
+    row[13] = 'Готов'
+    assert sync() == [[['17.12.2026']]]
+    row[col] = '17.12.2026'
+    assert sync() == []
+    row[col] = '15.12.2026'
+    assert sync() == []
+    row[13] = 'В работе'
+    assert sync() == [[['17.12.2026']]]
+    record.is_completed = False
+    record.completed_at = None
+    mod.db.session.commit()
+    row[col] = ''
+    assert sync() == []
