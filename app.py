@@ -643,7 +643,7 @@ class Task(db.Model):
     tag = db.Column(db.String(20), default='in_work', index=True)
     park = db.Column(db.String(50), nullable=True, index=True)
     type_ts = db.Column(db.String(20), nullable=True, index=True)
-    comment = db.Column(db.String(20), nullable=True, index=True)
+    comment = db.Column(db.Text, nullable=True)
     author_open = db.Column(db.String(20), nullable=True, index=True)
     author_closed = db.Column(db.String(20), nullable=True, index=True)
     applications_from = db.Column(db.DateTime, nullable=True, index=True)
