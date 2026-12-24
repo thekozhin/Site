@@ -363,7 +363,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .site-info-nav a:hover, .site-info-nav a[aria-current] { color: var(--journal-blue); background: var(--journal-tint); }
 
 .repair-journal {
-    --board-width: 10.7rem;
+    --board-width: 12rem;
     --control-widths: 6.3rem 6.35rem 6.4rem 5.2rem;
     --controls-gap: .35rem;
     margin-top: 1.55rem;
@@ -558,7 +558,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .repair-row.list-group-item:hover { background: #f8fafd; }
 .repair-row[hidden] { display: none; }
 .repair-board, .archive-board, .journal-board-number { color: var(--journal-blue); font-size: 16px; font-weight: 700; }
-.repair-board { display: flex; align-items: center; gap: 5px; margin: 0; }
+.repair-board { display: flex; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; align-items: center; gap: 5px; margin: 0; }
 .repair-contract-label {
     flex: none;
     min-width: 16px;
