@@ -56,6 +56,21 @@ def test_incontrol_badges_follow_park_import_on_page_and_refresh(index_client, m
         assert html.count('class="incontrol-badge"') == expected
 
 
+
+def test_in_park_event_can_be_set_and_rendered(index_client):
+    mod, client, _ = index_client
+    task = mod.Task.query.filter_by(board_number='164076').one()
+    assert 'data-event="в парке"' in client.get('/').text
+
+    token = client.get('/index/csrf-token').get_json()['csrf_token']
+    response = client.post('/update_event_status', data={'task_id': task.id, 'event_type': 'в парке'},
+                           headers={'X-CSRFToken': token})
+    assert response.get_json() == {'success': True}
+    assert task.event_type == 'в парке'
+    assert task.tag == 'waiting'
+    assert '<span class="fw-bold">В парке</span>' in refresh(client).get_json()['tasks_html']
+
+
 def test_full_page_has_persistent_forms_and_refresh_containers(index_client):
     _, client, _ = index_client
     html = client.get('/').get_data(as_text=True)

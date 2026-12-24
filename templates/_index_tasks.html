@@ -82,6 +82,8 @@
                                                 {% elif task.event_type == 'цех' %}
                                                     <span class="text-success fw-bold"><i
                                                             class="bi bi-building-check"></i> Цех</span>
+                                                {% elif task.event_type == 'в парке' %}
+                                                    <span class="fw-bold">В парке</span>
                                                 {% else %}
                                                     <span class="text-muted">Метка</span>
                                                 {% endif %}
@@ -111,6 +113,12 @@
                                                 <button class="dropdown-item event-option text-success"
                                                         data-task-id="{{ task.id }}" data-event="цех" type="button">
                                                     Цех
+                                                </button>
+                                            </li>
+                                            <li>
+                                                <button class="dropdown-item event-option"
+                                                        data-task-id="{{ task.id }}" data-event="в парке" type="button">
+                                                    В парке
                                                 </button>
                                             </li>
                                             <li>
