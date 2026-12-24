@@ -1464,17 +1464,29 @@ def find_open_main_tasks(client, board, park, service=None):
     org = PARK_TO_ORG.get(park)
     if not org or not normalize_board(board):
         raise RejectionError('Нельзя проверить InControl без известного парка и борта.')
+    return _scan_open_main_tasks(client, normalize_board(board), org, PAGE_SIZE)
+
+
+def _scan_open_main_tasks(client, board, org, page_size):
+    """При ложной ссылке на следующую страницу один раз перечитать выдачу с начала."""
     names = ALLOWED_WORK_NAMES
     found = {}
     for page in range(1, MAX_PAGES + 1):
-        params = [('search', normalize_board(board)), ('per_page', PAGE_SIZE), ('page', page)] + [('phase', x) for x in OPEN_PHASES]
-        data = client._get('/tasks/', params, org)
+        params = [('search', board), ('per_page', page_size), ('page', page)] + [('phase', x) for x in OPEN_PHASES]
+        try:
+            data = client._get('/tasks/', params, org)
+        except IncontrolError as exc:
+            # При ровно заполненной последней странице InControl может вернуть next,
+            # а затем 404. Считать 404 концом выдачи нельзя — можно пропустить заявку.
+            if exc.status_code == 404 and page > 1 and page_size == PAGE_SIZE:
+                return _scan_open_main_tasks(client, board, org, page_size - 1)
+            raise
         if not isinstance(data, dict) or not isinstance(data.get('results'), list) or 'next' not in data:
             raise RejectionError('InControl вернул некорректный результат поиска.')
         for item in data['results']:
             if not isinstance(item, dict):
                 raise RejectionError('InControl вернул некорректную заявку.')
-            if board_of(item) != normalize_board(board):
+            if board_of(item) != board:
                 continue
             phase = normalized_name((item.get('phase') or {}).get('phase_name'))
             work = (item.get('type_work') or {}).get('work_name')
