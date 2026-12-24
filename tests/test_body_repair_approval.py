@@ -437,14 +437,16 @@ def test_sbis_and_ready_export(body_page):
     assert 'tab=ready' in client.post(url + '/sbis', data=data).location
     mod.db.session.expire_all()
     assert record.sbis and not record.is_approved
+    book = load_workbook(BytesIO(client.get('/body-repair/export.xlsx').data))
+    rows = list(book['Готовые'].values)
+    assert rows[0][:5] == ('СБИС', 'Заказ-наряд', 'Гаражный номер', 'ВИН номер', 'Сумма')
+    assert rows[1][:6] == ('✓', 'ZN-1', '164001', 'TESTVIN', 1245.67, 'Ремонт')
+    assert book['В работе']['A1'].value == 'Бортовой'
+    assert rows[2][0] is None
+    assert book['Готовые']['E2'].number_format == '#,##0.00'
     client.post(url + '/sbis', data={'csrf_token': token})
     mod.db.session.expire_all()
     assert not record.sbis
-    book = load_workbook(BytesIO(client.get('/body-repair/export.xlsx').data))
-    rows = list(book['Готовые'].values)
-    assert rows[0][:4] == ('Заказ-наряд', 'Гаражный номер', 'ВИН номер', 'Сумма')
-    assert rows[1][:5] == ('ZN-1', '164001', 'TESTVIN', 1245.67, 'Ремонт')
-    assert book['В работе']['A1'].value == 'Бортовой'
 
 
 @pytest.mark.parametrize('index,col', [(0, 8), (1, 9)])
