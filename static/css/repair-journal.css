@@ -391,6 +391,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 }
 .shift-label { display: block; color: var(--journal-muted); font-size: .73rem; font-weight: 620; }
 .shift-metric strong { font-size: 1.05rem; line-height: 1.24; font-weight: 700; font-variant-numeric: tabular-nums; }
+.shift-metric .shift-excluded { color: #a32f3c; }
 .shift-label small { font-size: .69rem; font-weight: 500; }
 .shift-top-trigger {
     display: flex;
