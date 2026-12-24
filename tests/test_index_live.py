@@ -125,6 +125,8 @@ def test_partial_returns_only_current_park_and_no_forms(index_client):
     assert '164076' in data['tasks_html']
     assert '100001' not in data['tasks_html']
     assert 'aria-label="Всего заявок: 2. Открыть топ работ"' in data['counters_html']
+    assert data['counters_html'].count('class="shift-metric shift-metric-pair"') == 2
+    assert 'Заявки <small>(без ТО/Готов/Без заявки)</small>' in data['counters_html']
     assert '<form' not in data['tasks_html']
     assert '<script' not in data['tasks_html']
     assert 'commentModal' not in data['tasks_html']
