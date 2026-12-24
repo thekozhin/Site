@@ -1,6 +1,6 @@
 from unittest.mock import Mock
 import pytest
-from incontrol import find_open_main_tasks, RejectionError
+from incontrol import find_open_main_tasks, IncontrolError, RejectionError
 
 
 def item(tid=10,board='164466',work='Заявка на ремонт',phase='Принято.',org=1059):
@@ -54,3 +54,34 @@ def test_maintenance_lookup_excludes_previous_service_period():
     assert find_matching_main_tasks(client, '164466', '1 парк', SERVICE_WORK_NAME, not_before) == []
     client._get.return_value = {'results': [old, recent], 'next': None}
     assert find_matching_main_tasks(client, '164466', '1 парк', SERVICE_WORK_NAME, not_before) == [recent]
+
+
+def test_lookup_restarts_after_phantom_page_and_discards_partial_results():
+    client = Mock()
+    client._get.side_effect = [
+        {'results': [item(1)] * 100, 'next': 'page=2'},
+        {'results': [item(2)] * 100, 'next': 'page=3'},
+        IncontrolError('Not found', 404),
+        {'results': [item(2)] * 99, 'next': 'page=2'},
+        {'results': [item(2)] * 99, 'next': 'page=3'},
+        {'results': [item(2), item(3)], 'next': None},
+    ]
+    result = find_open_main_tasks(client, '164466', '1 парк')
+    assert [r['id'] for r in result] == [2, 3]
+    params = [dict(call.args[1]) for call in client._get.call_args_list]
+    assert [(p['per_page'], p['page']) for p in params] == [
+        (100, 1), (100, 2), (100, 3), (99, 1), (99, 2), (99, 3),
+    ]
+
+
+@pytest.mark.parametrize('statuses', [[404], [200, 403], [200, 404, 200, 404]])
+def test_lookup_propagates_first_page_errors_other_failures_and_repeated_404(statuses):
+    client = Mock()
+    client._get.side_effect = [
+        {'results': [item()], 'next': 'page=2'} if status == 200 else IncontrolError('error', status)
+        for status in statuses
+    ]
+    with pytest.raises(IncontrolError) as error:
+        find_open_main_tasks(client, '164466', '1 парк')
+    assert error.value.status_code == statuses[-1]
+    assert client._get.call_count == len(statuses)
