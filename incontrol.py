@@ -1905,13 +1905,14 @@ class CompletionChecks:
     OUTAGE_SECONDS = 900
     TIMEOUT_MESSAGE = 'Проверка InControl не завершилась вовремя. Заявка не закрыта. Повторите проверку.'
 
-    def __init__(self, application, db, Task, check_board, enabled):
+    def __init__(self, application, db, Task, check_board, enabled, park_configured):
         """Подключить таблицу результатов, маршруты и ограниченный пул проверок."""
         self.application = application
         self.db = db
         self.Task = Task
         self.check_board = check_board
         self.enabled = enabled
+        self.park_configured = park_configured
         # Потоки создаются только при submit, после запуска Passenger-процесса.
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix='completion-check')
         self.slots = threading.BoundedSemaphore(4)
@@ -1947,12 +1948,12 @@ class CompletionChecks:
 
     def required(self, task):
         """Определить, нужна ли проверка InControl для заявки этого парка."""
-        return self.enabled() and task.park in INCONTROL_PARKS and not self.paused(task)
+        return self.enabled() and self.park_configured(task.park) and not self.paused(task)
 
-    @staticmethod
-    def paused(task):
+    def paused(self, task):
         """Проверить, отключил ли пользователь InControl для данной заявки."""
-        return 'incontrol' in paused_closure_services() and (task.park in PARK_TO_ORG or bool(task.incontrol_task_id))
+        return 'incontrol' in paused_closure_services() and (self.park_configured(task.park)
+                or (task.park not in INCONTROL_PARKS and bool(task.incontrol_task_id)))
 
     @staticmethod
     def fingerprint(task, *, tag=None):
@@ -2036,6 +2037,8 @@ class CompletionChecks:
             job = self.model.query.filter_by(id=check_id, task_id=task.id, user_id=current_user.id).first_or_404()
             if task.status != 'in_repair':
                 return IncontrolRejections.closed_response()
+            if not self.park_configured(task.park):
+                return jsonify(state='ready', check_id='')
             if self._expired(job, utcnow()):
                 return jsonify(state='error', message=self.TIMEOUT_MESSAGE)
             if job.fingerprint != self.proof_fingerprint(task):
@@ -2075,6 +2078,8 @@ class CompletionChecks:
                 task = self.db.session.get(self.Task, job.task_id)
                 if task is None or job.fingerprint != self.proof_fingerprint(task):
                     state, message = 'error', 'Заявка изменилась. Обновите страницу.'
+                elif not self.park_configured(task.park):
+                    state, message = 'ready', None
                 else:
                     board, park = task.board_number, task.park
                     work_type = closure_work_name(task)
@@ -2120,7 +2125,7 @@ class CompletionChecks:
     def consume(self, task, check_id):
         """Вызывается под блокировкой Task и в транзакции её закрытия."""
         if not self.required(task):
-            if task.park in INCONTROL_PARKS:
+            if self.park_configured(task.park):
                 return 'Проверка InControl выключена. Проверку пропустить нельзя. Включите интеграцию и повторите закрытие.'
             return None
         job = self.model.query.filter_by(
@@ -3063,6 +3068,7 @@ class IncontrolIntegration:
         self.status_model = IncontrolStatus
         self.checks = CompletionChecks(
             application, db, task_model, self.refresh_incontrol_status_for_board, lambda: self.enabled,
+            self.closure_park_configured,
         )
         self.account_model, self.personal_client = register_incontrol_accounts(application, db)
         self.rejections = IncontrolRejections(
@@ -3371,13 +3377,19 @@ class IncontrolIntegration:
         self.rejections.model.query.filter_by(task_id=task_id).delete(synchronize_session=False)
         self.checks.model.query.filter_by(task_id=task_id).delete(synchronize_session=False)
 
-    def import_parks(self):
-        if not self.enabled:
-            return set()
+    @staticmethod
+    def configured_import_parks():
         configured_import = os.getenv('INCONTROL_IMPORT_PARKS')
         return INCONTROL_PARKS if configured_import is None else (
             {name.strip() for name in configured_import.split(',')} & INCONTROL_PARKS
         )
+
+    def import_parks(self):
+        return self.configured_import_parks() if self.enabled else set()
+
+    def closure_park_configured(self, park):
+        """Проверить, настроен ли для парка импорт или закрытие в InControl."""
+        return park in self.configured_import_parks() or IncontrolRejections.park_enabled(park)
 
     def create_tasks_from_incontrol(self):
         """Импорт: сетевой обход, короткий отбор, затем сеть и короткая запись."""
@@ -3637,6 +3649,8 @@ class IncontrolIntegration:
 
     def prepare_closure(self, task, form, completed_at, completed_work, is_reject):
         """Проверить основание для закрытия, отложить отписку или запустить личный процесс."""
+        if task.park in INCONTROL_PARKS and not self.closure_park_configured(task.park):
+            return False, None, None
         incontrol_paused = self.checks.paused(task)
         offline = incontrol_paused or bool(form.get('offline_run_id') or form.get('offline_check_id'))
         blocker = None

@@ -222,6 +222,39 @@ def test_disabled_integration_does_not_allow_unchecked_completion(completion, mo
     assert saved_task(completion).status == 'in_repair'
 
 
+@pytest.mark.parametrize(('import_parks', 'closure_parks', 'requires_check'), [
+    ('14 парк', '14 парк', False),
+    ('Нагатино', '14 парк', True),
+    ('14 парк', 'Нагатино', True),
+])
+def test_nagatino_completion_uses_configured_parks(completion, monkeypatch, import_parks,
+                                                   closure_parks, requires_check):
+    mod, client, task_id = completion
+    monkeypatch.setenv('INCONTROL_IMPORT_PARKS', import_parks)
+    monkeypatch.setenv('INCONTROL_CLOSURE_PARKS', closure_parks)
+    task = saved_task(completion)
+    task.park = 'Нагатино'
+    task.incontrol_task_id = 12345
+    mod.db.session.commit()
+    with client.session_transaction() as sess:
+        sess['available_parks'] = ['Нагатино']
+        sess['selected_park'] = 'Нагатино'
+
+    path = f'/complete_task/{task_id}'
+    response = client.post(f'{path}/incontrol-check')
+    if requires_check:
+        assert response.status_code == 202
+        complete(completion)
+        assert saved_task(completion).status == 'in_repair'
+    else:
+        assert response.get_json() == {'state': 'ready', 'check_id': ''}
+        assert client.get(f'{path}/incontrol-preview').status_code == 409
+        assert mod.completion_checks.model.query.count() == 0
+        assert complete(completion).status_code == 200
+        assert saved_task(completion).status == 'completed'
+        assert mod.incontrol_integration.outbox.model.query.count() == 0
+
+
 def test_reject_also_requires_success(completion, monkeypatch):
     complete(completion, action='reject')
     assert saved_task(completion).status == 'in_repair'
