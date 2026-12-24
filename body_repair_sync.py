@@ -455,6 +455,7 @@ def register_body_repair_routes(application):
             ('Ссылка', 'source_link'),
         ]
         ready_columns = [
+            ('СБИС', 'sbis'),
             ('Заказ-наряд', 'work_order'),
             ('Гаражный номер', 'bort'),
             ('ВИН номер', 'vin'),
@@ -467,6 +468,7 @@ def register_body_repair_routes(application):
         def fill_sheet(sheet, title, records, columns, include_completion_date=False):
             sheet.title = title
             headers = [label for label, _ in columns]
+            positions = {attr: i for i, (_, attr) in enumerate(columns, 1)}
             if include_completion_date:
                 headers.append('Дата завершения')
             sheet.append(headers)
@@ -477,7 +479,9 @@ def register_body_repair_routes(application):
                 row = []
                 for _, attribute in columns:
                     value = getattr(repair, attribute)
-                    if attribute == 'repair_status':
+                    if attribute == 'sbis':
+                        value = '✓' if value else None
+                    elif attribute == 'repair_status':
                         value = BODY_REPAIR_STATUSES.get(value, value)
                     elif attribute == 'repair_type':
                         value = BODY_REPAIR_TYPES.get(value, value)
@@ -487,9 +491,9 @@ def register_body_repair_routes(application):
                 if include_completion_date:
                     row.append(repair.completed_at.strftime('%d.%m.%Y %H:%M') if repair.completed_at else '')
                 sheet.append(row)
-                if include_completion_date:
-                    sheet.cell(row=sheet.max_row, column=4).number_format = '#,##0.00'
-                link_cell = sheet.cell(row=sheet.max_row, column=len(columns))
+                if 'amount' in positions:
+                    sheet.cell(row=sheet.max_row, column=positions['amount']).number_format = '#,##0.00'
+                link_cell = sheet.cell(row=sheet.max_row, column=positions['source_link'])
                 if repair.source_link:
                     link_cell.hyperlink = repair.source_link
                     link_cell.style = 'Hyperlink'
