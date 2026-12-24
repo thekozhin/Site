@@ -49,6 +49,7 @@
         <div class="collapse my-3" id="addBodyRepairForm">
             <form class="card card-body" method="POST" action="{{ url_for('add_body_repair') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="tab" value="{{ active_tab }}">
                 <div class="row g-3">
                     <div class="col-12 col-md-2">
                         <label class="form-label" for="bort">Бортовой</label>
@@ -181,6 +182,7 @@
                             <div class="journal-row-actions">
                                 <form method="POST" action="{{ url_for('reopen_body_repair', repair_id=repair.id) }}">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <input type="hidden" name="tab" value="{{ active_tab }}">
                                     <button class="btn btn-sm btn-outline-primary"
                                             type="submit" title="Вернуть в работу"
                                             aria-label="Вернуть борт {{ repair.bort }} в работу">
@@ -278,51 +280,66 @@
     const repairRows = bodyRepairTable.querySelector('tbody');
     const repairCollator = new Intl.Collator('ru', {numeric: true, sensitivity: 'base'});
     const repairHeaders = bodyRepairTable.querySelectorAll('thead th:not([data-action])');
-    repairHeaders.forEach(header => {
+    const repairPark = {{ selected_park|tojson }};
+    const repairTab = {{ active_tab|tojson }};
+    const repairSortKey = JSON.stringify(['body-repair-sort', repairPark, repairTab]);
+    const repairScrollKey = JSON.stringify(['body-repair-scroll', repairPark, repairTab]);
+
+    function sortRepairs(header, direction) {
+        repairHeaders.forEach(item => {
+            item.removeAttribute('aria-sort');
+            item.firstChild.textContent = item.dataset.label + ' ↕';
+        });
+        header.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
+        header.firstChild.textContent = header.dataset.label + (direction === 1 ? ' ↑' : ' ↓');
+        const rows = Array.from(repairRows.rows).filter(row => row.cells.length > 1).map(row => {
+            const cell = row.cells[header.cellIndex];
+            const checkbox = cell.querySelector('input[type=checkbox]');
+            const value = checkbox ? String(Number(checkbox.checked)) : cell.dataset.sort ?? cell.textContent.trim();
+            return {row, value: value === '—' ? '' : value};
+        });
+        rows.sort((a, b) => {
+            if (!a.value || !b.value) return Number(!a.value) - Number(!b.value);
+            return direction * repairCollator.compare(a.value, b.value);
+        });
+        rows.forEach(({row}) => repairRows.append(row));
+    }
+
+    repairHeaders.forEach((header, index) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'border-0 bg-transparent p-0 text-reset fw-bold';
-        const label = header.dataset.label = header.textContent;
-        button.textContent = label + ' ↕';
+        header.dataset.label = header.textContent;
+        button.textContent = header.dataset.label + ' ↕';
         header.replaceChildren(button);
         button.addEventListener('click', () => {
             const direction = header.getAttribute('aria-sort') === 'ascending' ? -1 : 1;
-            repairHeaders.forEach(item => {
-                item.removeAttribute('aria-sort');
-                item.firstChild.textContent = item.dataset.label + ' ↕';
-            });
-            header.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
-            button.textContent = label + (direction === 1 ? ' ↑' : ' ↓');
-            const rows = Array.from(repairRows.rows).filter(row => row.cells.length > 1).map(row => {
-                const cell = row.cells[header.cellIndex];
-                const checkbox = cell.querySelector('input[type=checkbox]');
-                const value = checkbox ? String(Number(checkbox.checked)) : cell.dataset.sort ?? cell.textContent.trim();
-                return {row, value: value === '—' ? '' : value};
-            });
-            rows.sort((a, b) => {
-                if (!a.value || !b.value) return Number(!a.value) - Number(!b.value);
-                return direction * repairCollator.compare(a.value, b.value);
-            });
-            rows.forEach(({row}) => repairRows.append(row));
+            sortRepairs(header, direction);
+            sessionStorage.setItem(repairSortKey, JSON.stringify({index, direction}));
         });
     });
-    const bodyRepairScrollKey = 'body-repair-table-scroll';
-    const savedBodyRepairScroll = sessionStorage.getItem(bodyRepairScrollKey);
-    sessionStorage.removeItem(bodyRepairScrollKey);
+
+    const savedSort = JSON.parse(sessionStorage.getItem(repairSortKey));
+    if (savedSort && repairHeaders[savedSort.index] && [1, -1].includes(savedSort.direction)) {
+        sortRepairs(repairHeaders[savedSort.index], savedSort.direction);
+    }
+
+    const savedScroll = JSON.parse(sessionStorage.getItem(repairScrollKey));
+    sessionStorage.removeItem(repairScrollKey);
     document.addEventListener('submit', event => {
         const form = event.target;
-        if (bodyRepairTable.contains(form) || form.id === 'editBodyRepairForm' || form.id === 'completeForm') {
-            sessionStorage.setItem(bodyRepairScrollKey, JSON.stringify({
+        if (form.closest('.journal-page') || form.id === 'editBodyRepairForm' || form.id === 'completeForm') {
+            sessionStorage.setItem(repairScrollKey, JSON.stringify({
                 page: window.scrollY,
-                table: bodyRepairTable.scrollTop,
+                top: bodyRepairTable.scrollTop,
+                left: bodyRepairTable.scrollLeft,
             }));
         }
     });
     window.addEventListener('pageshow', () => {
-        if (savedBodyRepairScroll !== null) {
-            const position = JSON.parse(savedBodyRepairScroll);
-            bodyRepairTable.scrollTop = position.table;
-            window.scrollTo({top: position.page, behavior: 'instant'});
+        if (savedScroll) {
+            bodyRepairTable.scrollTo({top: savedScroll.top, left: savedScroll.left, behavior: 'instant'});
+            window.scrollTo({top: savedScroll.page, behavior: 'instant'});
         } else if ({{ scroll_y|tojson }} > 0) {
             window.scrollTo({top: {{ scroll_y|tojson }}, behavior: 'instant'});
         }
