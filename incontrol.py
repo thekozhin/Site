@@ -574,6 +574,32 @@ class IncontrolClient:
                 return task
         return None
 
+    def latest_return_comment(self, task_id, org_id, completed_at):
+        """Последний комментарий материнской заявки после закрытия этого ремонта."""
+        if completed_at is None:
+            return None
+        if completed_at.tzinfo is None:
+            completed_at = MOSCOW_TZ.localize(completed_at)
+        cutoff = int(completed_at.timestamp())
+        latest = None
+        for page in range(1, 21):
+            data = self._get(f'/tasks/{task_id}/comments/', {'per_page': 100, 'page': page}, org_id)
+            for item in data['results']:
+                related = item.get('task', task_id)
+                if isinstance(related, dict):
+                    related = related.get('id')
+                timestamp = item.get('timestamp')
+                text = item.get('comment')
+                if (related != task_id or not isinstance(timestamp, (int, float)) or timestamp < cutoff
+                        or not isinstance(text, str) or not text.strip()):
+                    continue
+                key = (timestamp, item['id'])
+                if latest is None or key > latest[0]:
+                    latest = (key, text.strip())
+            if not data.get('next'):
+                return latest[1] if latest else None
+        raise IncontrolError('Не удалось дочитать комментарии основной заявки.')
+
     def build_description_from_linked(self, linked_ids, org_id):
         """Собрать description из дочерних заявок через « / ».
 
@@ -3307,7 +3333,7 @@ class IncontrolIntegration:
                     matches.setdefault(remote_id, set()).add((task_id, completed_at))
         return {remote_id: next(iter(rows)) for remote_id, rows in matches.items() if len(rows) == 1}
 
-    def _reopen_incontrol_repair(self, task_id, completed_at, remote_id, board, park, reason):
+    def _reopen_incontrol_repair(self, task_id, completed_at, remote_id, board, park, reason, return_comment):
         """Вернуть совпавшую карточку в ремонт и сбросить прежний процесс закрытия."""
         task = self.task_model.query.filter_by(id=task_id).populate_existing().with_for_update().first()
         if (task is None or task.status != 'completed' or task.completed_at != completed_at
@@ -3328,6 +3354,11 @@ class IncontrolIntegration:
         task.tag = 'in_work'
         task.stk_returned = reason == 'stk'
         task.unresolved_returned = reason == 'unresolved'
+        if return_comment:
+            entry = f'СТК:{return_comment}'
+            existing = (task.comment or '').rstrip()
+            if f'\n{entry}\n' not in f'\n{existing}\n':
+                task.comment = f'{existing}\n{entry}' if existing else entry
         task.completed_at = None
         task.author_closed = None
         task.reject = False
@@ -3444,6 +3475,12 @@ class IncontrolIntegration:
                     )
                     if not reason:
                         continue
+                    try:
+                        return_comment = client.latest_return_comment(remote_id, info['org_id'], completed_at)
+                    except Exception:
+                        return_comment = None
+                        self.application.logger.exception(
+                            'incontrol24: возврат без комментария, ошибка чтения заявки %s', remote_id)
                 except Exception:
                     errors += 1
                     self.application.logger.exception('incontrol24: не удалось подтвердить возврат по заявке %s', remote_id)
@@ -3453,7 +3490,9 @@ class IncontrolIntegration:
 
                 write_started = time.monotonic()
                 try:
-                    if self._reopen_incontrol_repair(task_id, completed_at, remote_id, info['board'], park, reason):
+                    if self._reopen_incontrol_repair(
+                        task_id, completed_at, remote_id, info['board'], park, reason, return_comment,
+                    ):
                         reopened += 1
                         return_label = 'СТК' if reason == 'stk' else '«Неисправности не устранены»'
                         self.application.logger.info('incontrol24: возврат %s, заявка %s, task=%s, борт=%s, парк=%s',
