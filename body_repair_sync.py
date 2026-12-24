@@ -229,12 +229,12 @@ def register_body_repair_routes(application):
         started_at_raw = request.form.get('started_at', '').strip()
         if not bort or not reason or repair_type not in BODY_REPAIR_TYPES:
             flash('Укажите борт, причину обращения и вид кузовного ремонта.', 'error')
-            return redirect(url_for('body_repair'))
+            return redirect(_body_repair_return_url())
         try:
             started_at = datetime.strptime(started_at_raw, '%Y-%m-%d').date()
         except ValueError:
             flash('Укажите корректную дату начала ремонта.', 'error')
-            return redirect(url_for('body_repair'))
+            return redirect(_body_repair_return_url())
 
         vehicle = Car.query.filter_by(bort=bort, location=selected_park).first()
         if vehicle is None:
@@ -255,7 +255,7 @@ def register_body_repair_routes(application):
         db.session.add(repair)
         db.session.commit()
         flash(f'Борт {bort} добавлен в кузовной ремонт.', 'success')
-        return redirect(url_for('body_repair'))
+        return redirect(_body_repair_return_url())
 
 
     @application.route('/body-repair/<int:repair_id>/approval', methods=['POST'])
@@ -360,7 +360,7 @@ def register_body_repair_routes(application):
         repair = BodyRepair.query.filter_by(id=repair_id, park=selected_park).with_for_update().first_or_404()
         if not repair.is_completed:
             flash(f'Борт {repair.bort} уже в работе.', 'info')
-            return redirect(url_for('body_repair', tab='in_work'))
+            return redirect(_body_repair_return_url())
 
         repair.is_completed = False
         repair.completed_at = None
@@ -370,7 +370,7 @@ def register_body_repair_routes(application):
         repair.reopen_pending = bool(repair.source_link and repair.park in {'14 парк', '1 парк', 'Красная Пахра'})
         db.session.commit()
         flash(f'Борт {repair.bort} возвращён в работу.', 'success')
-        return redirect(url_for('body_repair', tab='in_work'))
+        return redirect(_body_repair_return_url())
 
 
     @application.route('/body-repair/<int:repair_id>/edit', methods=['POST'])
