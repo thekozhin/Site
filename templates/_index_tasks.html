@@ -39,7 +39,7 @@
                                                data-task-id="{{ task.id }}"
                                                title="Добавить/редактировать комментарий"
                                                aria-label="Комментарий к борту {{ task.board_number }}">
-                                                <i class="bi bi-chat-square-text" aria-hidden="true"></i>
+                                                <i class="bi bi-chat-left-dots" aria-hidden="true"></i>
                                             </a>
                                             {% if incontrol_boards and task.board_number in incontrol_boards %}
                                                 <img src="{{ url_for('static', filename='img/incontrol.png') }}"
@@ -81,9 +81,9 @@
                                                     <span class="text-primary fw-bold"><i class="bi bi-car-front"></i> Выезд</span>
                                                 {% elif task.event_type == 'цех' %}
                                                     <span class="text-success fw-bold"><i
-                                                            class="bi bi-building-check"></i> Цех</span>
+                                                            class="bi bi-toggle-on"></i> Цех</span>
                                                 {% elif task.event_type == 'в парке' %}
-                                                    <span class="fw-bold">В парке</span>
+                                                    <span class="fw-bold text-black"><i class="bi bi-toggle-off"></i> В парке</span>
                                                 {% else %}
                                                     <span class="text-muted">Метка</span>
                                                 {% endif %}
@@ -112,7 +112,7 @@
                                             <li>
                                                 <button class="dropdown-item event-option text-success"
                                                         data-task-id="{{ task.id }}" data-event="цех" type="button">
-                                                    Цех
+                                                    <i class="bi bi-check-square"></i> Цех
                                                 </button>
                                             </li>
                                             <li>
