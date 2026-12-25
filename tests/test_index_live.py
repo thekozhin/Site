@@ -116,6 +116,17 @@ def test_header_displays_only_last_successful_sync_times(index_client):
         assert guest.get('/integration-sync-times').status_code in (302, 401)
 
 
+def test_description_links_to_editor_before_comment(index_client):
+    _, client, _ = index_client
+    html = refresh(client).get_json()['tasks_html']
+    assert 'bi-pencil-square' not in html
+    assert re.search(
+        r'<a data-preserve-repair-scroll href="[^"]+"\s+class="repair-description-link"'
+        r'[^>]*>\s*Ремонт 164076\s*</a>\s*<a [^>]*comment-option',
+        html,
+    )
+
+
 def test_partial_returns_only_current_park_and_no_forms(index_client):
     _, client, _ = index_client
     response = refresh(client)

@@ -363,7 +363,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .site-info-nav a:hover, .site-info-nav a[aria-current] { color: var(--journal-blue); background: var(--journal-tint); }
 
 .repair-journal {
-    --board-width: 12rem;
+    --board-width: 10.5rem;
     --control-widths: 6.3rem 6.35rem 6.4rem 5.2rem;
     --controls-gap: .35rem;
     margin-top: 1.55rem;
@@ -593,13 +593,14 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
     text-align: center;
 }
 .repair-board-icons { display: inline-flex; flex: none; align-items: center; gap: 5px; }
-.repair-board-icons .comment-option {
+.repair-description .comment-option {
+    vertical-align: middle;
     display: inline-flex;
     align-items: center;
     font-size: 1.04rem;
     line-height: 1;
 }
-.repair-board-icons .bi-chat-left-dots::before { transform: scale(.875); }
+.repair-description .bi-chat-left-dots::before { transform: scale(.875); }
 .repair-board-icons .incontrol-badge {
     display: block;
     position: static;
@@ -611,6 +612,8 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
     border-radius: 0;
 }
 .repair-description { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 15px; }
+.repair-description-link { color: inherit; text-decoration: none; }
+.repair-description-link:is(:hover, :focus-visible) { color: var(--journal-blue); text-decoration: underline; }
 .repair-description .comment-text:not(:empty) { margin-left: .35rem; font-size: 13px; }
 .repair-controls .btn { white-space: nowrap; font-size: .75rem; }
 .repair-controls .tag-in_work { --status-ink: #195944; --status-fill: #e5f1eb; }

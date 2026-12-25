@@ -35,12 +35,6 @@
                                             <span class="badge bg-danger" title="Возвращена в ремонт после проверки СТК" aria-label="Возвращена в ремонт после проверки СТК" style="font-size: 11px; padding: 3px 5px;">СТК</span>
                                         {% endif %}
                                         <span class="repair-board-icons">
-                                            <a href="#" class="text-decoration-none comment-option"
-                                               data-task-id="{{ task.id }}"
-                                               title="Добавить/редактировать комментарий"
-                                               aria-label="Комментарий к борту {{ task.board_number }}">
-                                                <i class="bi bi-chat-left-dots" aria-hidden="true"></i>
-                                            </a>
                                             {% if incontrol_boards and task.board_number in incontrol_boards %}
                                                 <img src="{{ url_for('static', filename='img/incontrol.png') }}"
                                                      alt="InControl" title="В InControl есть открытая заявка"
@@ -50,11 +44,16 @@
                                     </h5>
 
                                     <p class="repair-description">
-                                        {{ task.description.replace('\n', ', ') }}
                                         <a data-preserve-repair-scroll href="{{ url_for('edit_description', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
-                                           class="ms-2 text-decoration-none"
+                                           class="repair-description-link"
                                            title="{% if task.id_to or task.repair_classification_tag == 'to' %}Добавить работы к ТО{% else %}Редактировать{% endif %}">
-                                            <i class="bi bi-pencil-square"></i>
+                                            {{ task.description.replace('\n', ', ').strip() or 'Указать причину' }}
+                                        </a>
+                                        <a href="#" class="text-decoration-none comment-option"
+                                           data-task-id="{{ task.id }}"
+                                           title="Добавить/редактировать комментарий"
+                                           aria-label="Комментарий к борту {{ task.board_number }}">
+                                            <i class="bi bi-chat-left-dots" aria-hidden="true"></i>
                                         </a>
                                         <span class="comment-text" id="comment-text-{{ task.id }}">
                                             {%- if task.comment -%}{{ task.comment.replace('\n', ', ') }}{%- endif -%}
