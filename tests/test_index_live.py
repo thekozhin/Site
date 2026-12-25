@@ -116,15 +116,18 @@ def test_header_displays_only_last_successful_sync_times(index_client):
         assert guest.get('/integration-sync-times').status_code in (302, 401)
 
 
-def test_description_is_plain_text_with_separate_edit_and_comment_links(index_client):
+def test_description_is_plain_text_with_actions_menu(index_client):
     _, client, _ = index_client
     html = refresh(client).get_json()['tasks_html']
-    assert re.search(
-        r'<p class="repair-description">\s*Ремонт 164076\s*'
-        r'<a data-preserve-repair-scroll href="[^"]+"\s+class="repair-description-link"'
-        r'[^>]*>\s*<i class="bi bi-pencil-square"[^>]*></i>\s*</a>\s*<a [^>]*comment-option',
-        html,
-    )
+    row = html.split('Ремонт 164076', 1)
+    assert row[0].rstrip().endswith('<div class="repair-description">')
+    actions = row[1].split('class="comment-text"', 1)[0]
+    assert 'data-bs-toggle="dropdown"' in actions
+    assert 'bi-three-dots' in actions
+    assert 'data-preserve-repair-scroll' in actions
+    assert 'Изменить причину' in actions
+    assert 'dropdown-item comment-option' in actions
+    assert 'Комментарий' in actions
 
 
 def test_partial_returns_only_current_park_and_no_forms(index_client):
