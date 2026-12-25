@@ -1487,8 +1487,8 @@ def update_tag(task_id):
     sort_by = request.form.get('sort_by', 'board_number')
     order = request.form.get('order', 'asc')
 
-    if is_to_schedule_task(task):
-        flash(TO_TASK_NOTICE, 'warning')
+    if new_tag not in TAG_CHOICES:
+        flash('Неизвестный статус заявки.', 'warning')
         return redirect(url_for('index', sort_by=sort_by, order=order))
 
     # --- OZCH логика ---
@@ -1877,7 +1877,6 @@ def index():
         diesel_count=diesel_count,
         ktg_results=ktg_results,
         TAG_CHOICES=TAG_CHOICES,
-        to_task_notice=TO_TASK_NOTICE,
         ktg2=final_simple_ktg.get('ktg2'),
         ktg6=final_simple_ktg.get('ktg6'),
         ktg7=final_simple_ktg.get('ktg7'),

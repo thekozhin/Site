@@ -139,38 +139,28 @@
                                         </ul>
                                     </div>
 
-                                    {% if task.id_to or task.repair_classification_tag == 'to' %}
-                                        <span class="repair-status" title="{{ to_task_notice }}">
-                                            <button class="btn btn-sm tag-pill tag-{{ task.tag }} btn-task-action"
-                                                    type="button"
-                                                    disabled>
-                                                {{ TAG_CHOICES[task.tag] }}
-                                            </button>
-                                        </span>
-                                    {% else %}
-                                        <div class="dropdown repair-status">
-                                            <button class="btn btn-sm tag-pill tag-{{ task.tag }} dropdown-toggle btn-task-action"
-                                                    type="button"
-                                                    id="tagDropdown{{ task.id }}" data-bs-toggle="dropdown"
-                                                    aria-expanded="false">
-                                                {{ TAG_CHOICES[task.tag] }}
-                                            </button>
-                                            <ul class="dropdown-menu repair-status-menu" aria-labelledby="tagDropdown{{ task.id }}">
-                                                {% for value, label in TAG_CHOICES.items() %}
-                                                    <li>
-                                                        <button class="dropdown-item tag-option"
-                                                                data-task-id="{{ task.id }}"
-                                                                data-tag="{{ value }}"
-                                                                aria-pressed="{{ 'true' if task.tag == value else 'false' }}"
-                                                                type="button">
-                                                            <span class="repair-status-dot tag-{{ value }}" aria-hidden="true"></span>
-                                                            {{ label }}
-                                                        </button>
-                                                    </li>
-                                                {% endfor %}
-                                            </ul>
-                                        </div>
-                                    {% endif %}
+                                    <div class="dropdown repair-status">
+                                        <button class="btn btn-sm tag-pill tag-{{ task.tag }} dropdown-toggle btn-task-action"
+                                                type="button"
+                                                id="tagDropdown{{ task.id }}" data-bs-toggle="dropdown"
+                                                aria-expanded="false">
+                                            {{ TAG_CHOICES[task.tag] }}
+                                        </button>
+                                        <ul class="dropdown-menu repair-status-menu" aria-labelledby="tagDropdown{{ task.id }}">
+                                            {% for value, label in TAG_CHOICES.items() %}
+                                                <li>
+                                                    <button class="dropdown-item tag-option"
+                                                            data-task-id="{{ task.id }}"
+                                                            data-tag="{{ value }}"
+                                                            aria-pressed="{{ 'true' if task.tag == value else 'false' }}"
+                                                            type="button">
+                                                        <span class="repair-status-dot tag-{{ value }}" aria-hidden="true"></span>
+                                                        {{ label }}
+                                                    </button>
+                                                </li>
+                                            {% endfor %}
+                                        </ul>
+                                    </div>
 
                                     {% if task.created_at %}
                                         {% set submitted_day = format_datetime(task.created_at, '%Y-%m-%d') %}
