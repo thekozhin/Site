@@ -27,8 +27,8 @@ def schedule_excel(park_col, empty=False):
     return file
 
 
-@pytest.mark.parametrize('park_col', [1, 2])
-def test_upload_schedule_with_both_column_layouts(app_ctx, monkeypatch, park_col):
+@pytest.mark.parametrize('park_col', [1, 2, 3, 30])
+def test_upload_schedule_with_variable_column_offset(app_ctx, monkeypatch, park_col):
     mod = app_ctx
     monkeypatch.setitem(mod.application.config, 'WTF_CSRF_ENABLED', True)
     user = mod.User(username='admin', password='unused', company='Сетранс', allowed_parks=['1 парк', 'Красная Пахра'])

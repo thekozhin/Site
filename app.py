@@ -5196,11 +5196,13 @@ def parse_to_schedule_excel(file_storage, year):
     else:
         sheet = workbook.active
 
-    # В графике названия парков могут быть в A или B, а даты идут парами справа.
-    park_col = 1
-    if not any(detect_to_park(sheet.cell(row=row, column=1).value)
-               for row in range(1, sheet.max_row + 1)):
-        park_col = 2
+    # Справа от столбца парков идут пары «борт / вид ТО».
+    park_col = next((
+        col for col, values in enumerate(sheet.iter_cols(values_only=True), start=1)
+        if any(value and detect_to_park(value) for value in values)
+    ), None)
+    if park_col is None:
+        return []
 
     header_rows = []
 
