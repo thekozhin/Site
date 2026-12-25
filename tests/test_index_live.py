@@ -68,7 +68,7 @@ def test_in_park_event_can_be_set_and_rendered(index_client):
     assert response.get_json() == {'success': True}
     assert task.event_type == 'в парке'
     assert task.tag == 'waiting'
-    assert '<span class="fw-bold">В парке</span>' in refresh(client).get_json()['tasks_html']
+    assert '<i class="bi bi-toggle-off"></i> В парке' in refresh(client).get_json()['tasks_html']
 
 
 def test_full_page_has_persistent_forms_and_refresh_containers(index_client):
