@@ -599,6 +599,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
     font-size: 1.04rem;
     line-height: 1;
 }
+.repair-board-icons .bi-chat-left-dots::before { transform: scale(.875); }
 .repair-board-icons .incontrol-badge {
     display: block;
     position: static;
