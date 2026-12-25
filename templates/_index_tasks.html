@@ -44,10 +44,12 @@
                                     </h5>
 
                                     <p class="repair-description">
+                                        {{ task.description.replace('\n', ', ').strip() or 'Указать причину' }}
+                                        {% set edit_label = 'Добавить работы к ТО' if task.id_to or task.repair_classification_tag == 'to' else 'Редактировать причину обращения' %}
                                         <a data-preserve-repair-scroll href="{{ url_for('edit_description', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
                                            class="repair-description-link"
-                                           title="{% if task.id_to or task.repair_classification_tag == 'to' %}Добавить работы к ТО{% else %}Редактировать{% endif %}">
-                                            {{ task.description.replace('\n', ', ').strip() or 'Указать причину' }}
+                                           title="{{ edit_label }}" aria-label="{{ edit_label }} для борта {{ task.board_number }}">
+                                            <i class="bi bi-pencil-square" aria-hidden="true"></i>
                                         </a>
                                         <a href="#" class="text-decoration-none comment-option"
                                            data-task-id="{{ task.id }}"

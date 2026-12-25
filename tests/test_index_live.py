@@ -116,13 +116,13 @@ def test_header_displays_only_last_successful_sync_times(index_client):
         assert guest.get('/integration-sync-times').status_code in (302, 401)
 
 
-def test_description_links_to_editor_before_comment(index_client):
+def test_description_is_plain_text_with_separate_edit_and_comment_links(index_client):
     _, client, _ = index_client
     html = refresh(client).get_json()['tasks_html']
-    assert 'bi-pencil-square' not in html
     assert re.search(
+        r'<p class="repair-description">\s*Ремонт 164076\s*'
         r'<a data-preserve-repair-scroll href="[^"]+"\s+class="repair-description-link"'
-        r'[^>]*>\s*Ремонт 164076\s*</a>\s*<a [^>]*comment-option',
+        r'[^>]*>\s*<i class="bi bi-pencil-square"[^>]*></i>\s*</a>\s*<a [^>]*comment-option',
         html,
     )
 
