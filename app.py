@@ -51,6 +51,7 @@ import holidays
 from typing import Optional
 from dotenv import load_dotenv
 from zoneinfo import ZoneInfo
+from user_roles import WORKSHOP_MASTER
 from yandex_mail import MAIL_TASK_AUTHOR, MailError, YandexRequests
 from task_import_matching import active_repairs_for_board
 from repair_work_top import GROUPS, classification_key, top_repair_work
@@ -552,6 +553,12 @@ class User(UserMixin, db.Model):
     allowed_parks = db.Column(JSON, nullable=True, default=lambda: [])  # Список разрешенных парков
     default_park = db.Column(db.String(100), nullable=True)
     company = db.Column(db.String(50))
+
+    role = db.Column(db.String(50))
+
+    @property
+    def is_workshop_master(self):
+        return self.role == WORKSHOP_MASTER
 
     @property
     def schedule_only(self):
@@ -1659,9 +1666,10 @@ def index():
     order = request.args.get('order', session.get('order', 'asc'))
 
     query = Task.query.filter_by(status='in_repair')
-    query = apply_park_filter(query).options(
-        selectinload(Task.repair_note).load_only(TaskRepairNote.source_tag, TaskRepairNote.ready)
-    )
+    notes = selectinload(Task.repair_note)
+    if not current_user.is_workshop_master:
+        notes = notes.load_only(TaskRepairNote.source_tag, TaskRepairNote.ready)
+    query = apply_park_filter(query).options(notes)
 
     # Проверка допустимых значений
     valid_sort_columns = ('board_number', 'created_at', 'tag', 'event_type')
@@ -2362,6 +2370,36 @@ def check_board():
         return jsonify(exists=False)
     description = existing_task.description if existing_task.park in session.get('available_parks', []) else ''
     return jsonify(exists=True, description=description)
+
+
+@application.post("/tasks/<int:task_id>/repair-note")
+def save_repair_note(task_id):
+    if not current_user.is_workshop_master:
+        abort(403)
+    note = request.form.get("repair_note", "").strip()
+    if not note or len(note) > 3000:
+        abort(400, "Опишите выполненные работы, максимум 3000 символов.")
+
+    task = completion_checks._task_for_user(task_id, lock=True)
+    if task.status != "in_repair":
+        abort(409, "Заявка уже закрыта приёмщиком.")
+    repair_note = db.session.get(TaskRepairNote, task.id, with_for_update=True)
+    if repair_note is None:
+        repair_note = TaskRepairNote(task_id=task.id)
+        db.session.add(repair_note)
+    repair_note.note = note
+    repair_note.author = current_user.full_name or current_user.username
+    repair_note.saved_at = datetime.now(ZoneInfo("Europe/Moscow")).replace(tzinfo=None)
+    if task.tag != "success":
+        repair_note.source_tag = task.tag
+    repair_note.ready = True
+    task.tag = "success"
+    Elcar1440.query.filter_by(board=task.board_number, park=task.park).update(
+        {"tag": "success"}, synchronize_session=False
+    )
+    db.session.commit()
+    return redirect(url_for('index', sort_by=request.args.get('sort_by', 'board_number'),
+                            order=request.args.get('order', 'asc')))
 
 
 @application.route('/complete_task/<int:task_id>', methods=['GET', 'POST'])

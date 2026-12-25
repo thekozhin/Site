@@ -10,4 +10,8 @@ if sys.executable != INTERP:
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 # Импортируем ваше Flask-приложение (переменная называется application)
-from app import application
+from app import application, db
+from user_roles import migrate_roles
+
+with application.app_context():
+    migrate_roles(db.engine)
