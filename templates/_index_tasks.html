@@ -35,12 +35,6 @@
                                             <span class="badge bg-danger" title="Возвращена в ремонт после проверки СТК" aria-label="Возвращена в ремонт после проверки СТК" style="font-size: 11px; padding: 3px 5px;">СТК</span>
                                         {% endif %}
                                         <span class="repair-board-icons">
-                                            <a href="#" class="text-decoration-none comment-option"
-                                               data-task-id="{{ task.id }}"
-                                               title="Добавить/редактировать комментарий"
-                                               aria-label="Комментарий к борту {{ task.board_number }}">
-                                                <i class="bi bi-chat-left-dots" aria-hidden="true"></i>
-                                            </a>
                                             {% if incontrol_boards and task.board_number in incontrol_boards %}
                                                 <img src="{{ url_for('static', filename='img/incontrol.png') }}"
                                                      alt="InControl" title="В InControl есть открытая заявка"
@@ -49,17 +43,29 @@
                                         </span>
                                     </h5>
 
-                                    <p class="repair-description">
-                                        {{ task.description.replace('\n', ', ') }}
-                                        <a data-preserve-repair-scroll href="{{ url_for('edit_description', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
-                                           class="ms-2 text-decoration-none"
-                                           title="{% if task.id_to or task.repair_classification_tag == 'to' %}Добавить работы к ТО{% else %}Редактировать{% endif %}">
-                                            <i class="bi bi-pencil-square"></i>
-                                        </a>
+                                    <div class="repair-description">
+                                        {{ task.description.replace('\n', ', ').strip() or 'Указать причину' }}
+                                        <div class="dropdown d-inline-block">
+                                            <button type="button" class="repair-actions-toggle" data-bs-toggle="dropdown"
+                                                    id="repairActions{{ task.id }}" aria-expanded="false"
+                                                    aria-label="Действия с заявкой борта {{ task.board_number }}">
+                                                <i class="bi bi-chevron-compact-down" aria-hidden="true"></i>
+                                            </button>
+                                            <div class="dropdown-menu" aria-labelledby="repairActions{{ task.id }}">
+                                                <a class="dropdown-item" data-preserve-repair-scroll
+                                                   href="{{ url_for('edit_description', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}">
+                                                    <i class="bi bi-pencil-square me-2" aria-hidden="true"></i>
+                                                    {% if task.id_to or task.repair_classification_tag == 'to' %}Добавить работы к ТО{% else %}Изменить причину{% endif %}
+                                                </a>
+                                                <button type="button" class="dropdown-item comment-option" data-task-id="{{ task.id }}">
+                                                    <i class="bi bi-chat-left-dots me-2" aria-hidden="true"></i>Комментарий
+                                                </button>
+                                            </div>
+                                        </div>
                                         <span class="comment-text" id="comment-text-{{ task.id }}">
                                             {%- if task.comment -%}{{ task.comment.replace('\n', ', ') }}{%- endif -%}
                                         </span>
-                                    </p>
+                                    </div>
                                 </div>
 
                                 <div class="repair-controls">
