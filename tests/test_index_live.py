@@ -596,3 +596,20 @@ def test_manual_electric_contract_1670(index_client):
     counters = refresh(client).get_json()['contract_counters_html']
     assert 'title="Контракт 5 · № 1670">5</span>' in counters
     assert '<strong>1670</strong> - 1 ед.' in counters
+
+
+@pytest.mark.parametrize('schedule_id', [None, '42'])
+def test_change_to_status(index_client, schedule_id):
+    mod, client, _ = index_client
+    task = mod.Task.query.filter_by(board_number='164076').one()
+    task.tag = 'to'
+    task.id_to = schedule_id
+    mod.db.session.commit()
+
+    assert f'id="tagDropdown{task.id}"' in client.get('/').text
+    token = client.get('/index/csrf-token').get_json()['csrf_token']
+    response = client.post(f'/update_tag/{task.id}', data={'tag': 'in_work', 'csrf_token': token})
+    assert response.status_code == 302
+    mod.db.session.refresh(task)
+    assert task.tag == 'in_work'
+    assert task.id_to == schedule_id
