@@ -641,6 +641,11 @@ def test_mail_respects_incontrol_import_for_open_repairs(app_ctx, monkeypatch, e
     original.incontrol_task_id = 123
     mod.db.session.commit()
     result = deliver('<new@example.org>', number, 'Течь рулевой рейки')
+    if reuse and number != 'УА160222071':
+        assert result['active_board'] == 1
+        assert mod.yandex_requests.model.query.count() == 1
+        assert mod.Task.query.one().description == 'Стук'
+        return
     link = mod.yandex_requests.model.query.filter_by(message_id='<new@example.org>').one()
     assert (link.task_id == original_id) is reuse
     if not reuse:
@@ -662,6 +667,36 @@ def test_disabled_import_ignores_incontrol_author_without_id(app_ctx, monkeypatc
     mail = fake_mail(received, {ORIGINAL_ID: mail_message(ORIGINAL_ID, 'УА160222071')})
     result = mod.yandex_requests.import_requests(mail, ADDRESS, {PARK: FOLDER}, received.date(), apply=True)
     assert result['created'] == 1
+
+
+@pytest.mark.parametrize('second', [
+    ('Нет питания на валидатор 2ой двери', 'Нет питания на валидатор 3ей двери'),
+    ('Блокировка хода при открытых дверях', 'Нет питания на валидатор 3ей двери'),
+])
+def test_different_ticket_defects_wait_for_separate_repair(app_ctx, second):
+    mod = app_ctx
+    requests = mod.yandex_requests
+    mod.db.session.add(mod.Car(bort='164076', location=PARK))
+    mod.db.session.commit()
+    first = ('Блокировка хода при открытых дверях', 'Освещение регистрационного номера')
+    other = '<other@example.org>'
+    received = datetime.now(MOSCOW)
+    mail = fake_mail(received, {
+        ORIGINAL_ID: mail_message(ORIGINAL_ID, 'УА160243408', defects=first),
+        other: mail_message(other, 'УА160245334', defects=second),
+    })
+    args = mail, ADDRESS, {PARK: FOLDER}, received.date()
+    result = requests.import_requests(*args, apply=True)
+    assert (result['created'], result['active_board']) == (1, 1)
+    task = mod.Task.query.one()
+    assert task.description.splitlines() == list(first)
+    task.status = 'completed'
+    task.completed_at = received.replace(tzinfo=None)
+    task.completed_work = WORK
+    assert [link.ticket_number for link in requests.queue_reply(task)] == ['УА160243408']
+    mod.db.session.commit()
+    assert requests.import_requests(*args, apply=True)['created'] == 1
+    assert mod.Task.query.filter_by(status='in_repair').one().description.splitlines() == list(second)
 
 
 def test_import_distinguishes_repair_numbers_and_skips_replies(app_ctx, caplog):
@@ -777,7 +812,7 @@ def test_unreadable_workbook_gets_at_most_one_auto_reply(app_ctx, monkeypatch, s
 
 @pytest.mark.parametrize('subject', ['162828 Новое', '162828 ДОПОЛНЕНИЕ', '162828'])
 @pytest.mark.parametrize('latest_first', [False, True])
-def test_new_mail_with_board_in_subject_replaces_description_and_gets_its_own_reply(app_ctx, subject, latest_first):
+def test_different_defects_stay_separate_regardless_of_subject_and_order(app_ctx, subject, latest_first):
     mod = app_ctx
     requests = mod.yandex_requests
     mod.db.session.add(mod.Car(bort='162828', location=PARK))
@@ -795,24 +830,21 @@ def test_new_mail_with_board_in_subject_replaces_description_and_gets_its_own_re
     mail.unanswered.return_value = [[latest if latest_first else older]]
     assert requests.import_requests(*args, apply=True)['created'] == 1
     mail.unanswered.return_value = [[older, latest]]
-    assert requests.import_requests(*args, apply=True)['linked'] == 1
-    assert requests.import_requests(*args, apply=True)['duplicate'] == 2
+    assert requests.import_requests(*args, apply=True)['active_board'] == 1
+    assert requests.import_requests(*args, apply=True)['duplicate'] == 1
     task = mod.Task.query.one()
-    assert task.description == 'Новое описание\nФара ближнего света'
+    assert task.description == ('Новое описание\nФара ближнего света' if latest_first else 'Старое описание')
     task_id = task.id
     task.status = 'completed'
     task.completed_work = WORK
-    assert len(requests.queue_reply(task)) == 2
+    assert len(requests.queue_reply(task)) == 1
     mod.db.session.commit()
 
-    assert requests.deliver_replies(mail, ADDRESS, task_id=task_id) == 2
-    assert {
-        str(call.args[0]['In-Reply-To']): call.args[0].get_content().rstrip('\n')
-        for call in mail.send_reply.call_args_list
-    } == {
-        ORIGINAL_ID: f'Заявка № УА160223600\n\n{WORK}',
-        new_id: f'Заявка № УА160223601\n\n{WORK}',
-    }
+    assert requests.deliver_replies(mail, ADDRESS, task_id=task_id) == 1
+    reply = mail.send_reply.call_args.args[0]
+    assert reply['In-Reply-To'] == (new_id if latest_first else ORIGINAL_ID)
+    number = 'УА160223601' if latest_first else 'УА160223600'
+    assert reply.get_content().strip() == f'Заявка № {number}\n\n{WORK}'
     assert {item.reply_state for item in requests._links(task_id)} == {'sent'}
     assert requests.deliver_replies(mail, ADDRESS, task_id=task_id) == 0
 
@@ -865,7 +897,7 @@ def test_same_ticket_newer_workbook_replaces_description_and_all_copies_receive_
         ORIGINAL_ID: mail_message(ORIGINAL_ID, ticket, board, defects=('Фара ближнего света',)),
         revision_id: mail_message(revision_id, ticket, board, defects=updated),
         stale_id: mail_message(stale_id, ticket, board, defects=('Ошибки на панели',)),
-        supplement_id: mail_message(supplement_id, 'УА160225249', board, defects=('Старый текст',)),
+        supplement_id: mail_message(supplement_id, 'УА160225249', board, defects=tuple(reversed(updated))),
         delayed_id: mail_message(delayed_id, ticket, board, defects=('Ошибки на панели',)),
         closed_id: mail_message(closed_id, ticket, board, defects=updated),
         second_copy_id: mail_message(second_copy_id, ticket, board, defects=updated),

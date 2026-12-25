@@ -39,7 +39,8 @@ from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
-from task_import_matching import active_repairs_for_board, manual_repair_candidates, match_imported_repair
+from task_import_matching import (active_repairs_for_board, manual_repair_candidates, match_imported_repair,
+                                  split_repair_description)
 
 
 # --- Разбор писем, заявок Excel и обмен по IMAP/SMTP --------------------------
@@ -319,6 +320,12 @@ def _imap_folder(value):
 def _imap_date(day):
     """Преобразовать дату в формат поиска IMAP."""
     return f'{day.day:02d}-{MONTHS[day.month - 1]}-{day.year}'
+
+
+def _repair_defects(description):
+    """Сравниваем все позиции разных заявок, сохраняя номера дверей и другие уточнения."""
+    return {' '.join(item.casefold().replace('ё', 'е').split())
+            for item in split_repair_description(description or '')}
 
 
 def _reply_parent(headers):
@@ -1842,11 +1849,14 @@ class YandexRequests:
                 result = 'linked'
             elif active_repairs:
                 matched = []
+                defects = _repair_defects(ticket.description)
                 for row in same_board:
                     if self._planned_mail_kind(row):
                         continue
                     latest = self._links(row.id).with_for_update().first()
                     if latest is None or latest.mailbox != mailbox or latest.recipient.casefold() != ticket.recipient.casefold():
+                        continue
+                    if not defects or defects != _repair_defects(row.description):
                         continue
                     matched.append((row, latest))
                 manual_tasks = manual_repair_candidates(
