@@ -178,10 +178,20 @@
                                         <span class="repair-date">—</span>
                                     {% endif %}
 
+                                    {% if current_user.is_workshop_master %}
+                                    <button type="button" class="btn btn-sm repair-finish"
+                                            data-bs-toggle="modal" data-bs-target="#repairNoteModal"
+                                            data-board="{{ task.board_number }}"
+                                            data-note="{{ task.repair_note.note if task.repair_note else '' }}"
+                                            data-url="{{ url_for('save_repair_note', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}">
+                                        {{ 'Комментарий' if task.tag == 'success' and task.repair_note and task.repair_note.ready else 'Завершить' }}
+                                    </button>
+                                    {% else %}
                                     <a data-preserve-repair-scroll href="{{ url_for('complete_task', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
                                        class="btn btn-sm repair-finish">
                                         Завершить
                                     </a>
+                                    {% endif %}
                                 </div>
                             </div>
                         </div>

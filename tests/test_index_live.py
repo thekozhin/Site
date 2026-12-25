@@ -613,3 +613,27 @@ def test_change_to_status(index_client, schedule_id):
     mod.db.session.refresh(task)
     assert task.tag == 'in_work'
     assert task.id_to == schedule_id
+
+
+def test_workshop_handoff(index_client):
+    mod, client, uid = index_client
+    user = mod.db.session.get(mod.User, uid)
+    task = mod.Task.query.filter_by(board_number='164076').one()
+    url = f'/tasks/{task.id}/repair-note'
+    data = {'repair_note': 'Реле заменено',
+            'csrf_token': client.get('/index/csrf-token').get_json()['csrf_token']}
+    assert client.post(url, data=data).status_code == 403
+    user.role = 'Мастер цеха'
+    mod.db.session.commit()
+    html = client.get('/').text
+    assert 'Что устранили?' in html and url in html
+    assert client.post(url, data=dict(data, repair_note='   ')).status_code == 400
+    assert client.post(url, data=data).status_code == 302
+    assert task.tag == 'success' and task.status == 'in_repair'
+    assert task.repair_note.ready and task.repair_note.author == user.full_name
+    assert data['repair_note'] in refresh(client).get_json()['tasks_html']
+    assert client.post(url, data=dict(data, repair_note='Готово')).status_code == 302
+    assert task.repair_note.source_tag == 'waiting' and task.repair_note.note == 'Готово'
+    task.status = 'completed'
+    mod.db.session.commit()
+    assert client.post(url, data=data).status_code == 409

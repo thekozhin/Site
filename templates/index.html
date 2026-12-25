@@ -141,6 +141,54 @@
                 </section>
             </div>
 
+        {% if current_user.is_workshop_master %}
+        <div class="modal fade" id="repairNoteModal" tabindex="-1" aria-labelledby="repairNoteTitle" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <form id="repairNoteForm" method="POST" class="modal-content repair-note-dialog">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="repairNoteTitle">Завершить работы</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+                    </div>
+                    <div class="modal-body">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <label class="form-label fw-semibold" for="repairNoteText">Что устранили?</label>
+                        <textarea id="repairNoteText" class="form-control" name="repair_note" rows="4"
+                                  maxlength="3000" required></textarea>
+                        <p class="text-muted small mt-2 mb-0">Приёмщик увидит комментарий при закрытии заявки.</p>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+                        <button type="submit" class="btn btn-primary px-3">ОК</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <script>
+            const noteModal = document.getElementById('repairNoteModal');
+            const noteForm = document.getElementById('repairNoteForm');
+            const noteText = document.getElementById('repairNoteText');
+            noteModal.addEventListener('show.bs.modal', event => {
+                const {board, note, url} = event.relatedTarget.dataset;
+                document.getElementById('repairNoteTitle').textContent = 'Завершить работы · ' + board;
+                noteForm.action = url;
+                noteText.value = note;
+                noteText.setCustomValidity('');
+            });
+            noteModal.addEventListener('shown.bs.modal', () => noteText.focus());
+            noteText.addEventListener('input', () => noteText.setCustomValidity(''));
+            noteForm.addEventListener('submit', event => {
+                if (!noteText.value.trim()) {
+                    event.preventDefault();
+                    noteText.setCustomValidity('Опишите, что было устранено.');
+                    noteText.reportValidity();
+                    return;
+                }
+                saveRepairScroll();
+            });
+        </script>
+        {% endif %}
+
             <script src="{{ url_for('static', filename='js/index-live.js', v='repair-work-top-4') }}"></script>
             <script>
                 const repairScrollKey = 'repair-list-scroll:' + {{ selected_park|tojson }};
