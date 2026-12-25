@@ -123,7 +123,7 @@ def test_description_is_plain_text_with_actions_menu(index_client):
     assert row[0].rstrip().endswith('<div class="repair-description">')
     actions = row[1].split('class="comment-text"', 1)[0]
     assert 'data-bs-toggle="dropdown"' in actions
-    assert 'bi-three-dots' in actions
+    assert 'bi-chevron-compact-down' in actions
     assert 'data-preserve-repair-scroll' in actions
     assert 'Изменить причину' in actions
     assert 'dropdown-item comment-option' in actions
