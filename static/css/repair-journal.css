@@ -627,7 +627,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .repair-controls .tag-ozch { --status-ink: #784b14; --status-fill: #faeddb; }
 .repair-controls .tag-no_request { --status-ink: #505d6e; --status-fill: #edf0f4; }
 .repair-controls :is(.tag-to, .tag-gto, .tag-otm) { --status-ink: #335484; --status-fill: #e7edf7; }
-.repair-controls .tag-body { --status-ink: #85385e; --status-fill: #f9e5ef; }
+.repair-controls .tag-body { --status-ink: #5b367e; --status-fill: #ede2fa; }
 .repair-controls .tag-success { --status-ink: #96323b; --status-fill: #f9e4e6; }
 .repair-controls .tag-pill.btn {
     display: inline-flex;
