@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Возврат с Synology на Beget</title>
+<style>
+:root{color-scheme:light;font:16px/1.45 system-ui,sans-serif;color:#142332;background:#eaf1f5}
+*{box-sizing:border-box}
+body{max-width:780px;margin:0 auto;padding:24px}
+header{background:#12304a;color:#fff;padding:22px;border-radius:14px}
+h1{font-size:clamp(23px,5vw,36px);line-height:1.15;margin:0}
+header p{margin:8px 0 0;color:#daecf9}
+main{display:grid;gap:18px;margin-top:18px}
+section{position:relative;background:#fff;border:1px solid #c7d7e2;border-radius:12px;padding:14px 18px;break-inside:avoid}
+main section+section::before{content:"↓";position:absolute;top:-21px;left:22px;color:#24567a;font-weight:800}
+h2{font-size:19px;margin:0 0 5px}
+p{margin:5px 0}
+a{color:#145382}
+code{background:#edf3f7;padding:1px 4px;overflow-wrap:anywhere}
+.stop{border-left:6px solid #b64236}
+.stop strong{color:#9e342b}
+table{width:100%;border-collapse:collapse;text-align:left}
+th,td{border-bottom:1px solid #d6e1ea;padding:3px 6px}
+footer{padding:10px 0 0}
+@media print{ @page{size:A4;margin:11mm} :root{background:white;font-size:12px} body{padding:0;max-width:none} header{background:white;color:#142332;border:1px solid #c7d7e2;padding:10px} header p{color:#142332} h1{font-size:23px} main{gap:14px;margin-top:12px} section{padding:7px 10px} h2{font-size:15px} main section+section::before{top:-17px} }
+</style>
+</head>
+<body>
+<header>
+<h1>Synology → Beget</h1>
+<p>Возврат setrans.online после работы на резервном сервере</p>
+</header>
+<main>
+<section>
+<h2>1. Подготовьте Beget в режиме обслуживания</h2>
+<p>Запустите VPS с закрытым входящим трафиком и выключенными фоновыми задачами. Сохраните копию старой базы Beget. На NAS оставьте папку <code>PAUSE</code> и контейнер <code>setrans-sync</code> остановленным.</p>
+</section>
+<section class="stop">
+<h2>2. Остановите запись на NAS и выгрузите базу</h2>
+<p>Объявите окно обслуживания. В DSM → Container Manager остановите <code>setrans-https</code>, дождитесь завершения запросов и убедитесь, что запись прекратилась. Выгрузите MySQL-базу <code>reserve</code> с NAS.</p>
+<p><strong>Стоп, если экспорт не получен или запись ещё идёт.</strong></p>
+</section>
+<section class="stop">
+<h2>3. Восстановите и проверьте данные на Beget</h2>
+<p>Импортируйте выгрузку в отдельную базу на VPS. Сверьте число строк, последние заявки, историю и пользователей. Проверьте вход и заявки в обеих версиях сайта в закрытом режиме. Разберите с владельцем изменения, которые могли остаться только в старой базе Beget.</p>
+<p><strong>Меняйте DNS только после проверки переноса.</strong> Подключите оба сайта Beget к восстановленной базе.</p>
+</section>
+<section>
+<h2>4. Верните три существующие записи A</h2>
+<p>В <a href="https://cp.beget.com/dns">DNS Beget</a> откройте зону <code>setrans.online</code>. Замените IP в трёх строках и сохраните.</p>
+<table><thead><tr><th>Имя</th><th>Было · NAS</th><th>Станет · Beget</th></tr></thead><tbody>
+<tr><td>setrans.online</td><td>46.188.9.35</td><td>185.225.35.217</td></tr>
+<tr><td>www.setrans.online</td><td>46.188.9.35</td><td>185.225.35.217</td></tr>
+<tr><td>m.setrans.online</td><td>46.188.9.35</td><td>185.225.35.217</td></tr>
+</tbody></table>
+</section>
+<section>
+<h2>5. Откройте сайты на Beget</h2>
+<p>Откройте запись на Beget. Проверьте HTTPS, вход и сохранение согласованной тестовой заявки с компьютера и телефона. Включите фоновые процессы только на Beget. Старый адрес может оставаться в DNS-кэше около 10 минут и дольше.</p>
+</section>
+<section>
+<h2>6. Верните NAS в режим ожидания</h2>
+<p>В File Station → <code>setrans-reserve</code> → <code>edge</code> → <code>control</code> верните имя <code>sites.disabled</code> файлу <code>sites.caddy</code>. Запустите <code>setrans-https</code> и проверьте <a href="https://reserve.setrans.online/">reserve.setrans.online</a>.</p>
+<p>Проверьте, что <code>setrans-sync</code> читает действующую базу Beget. Если при восстановлении сменилось её имя, сначала настройте источник и права чтения на эту базу. Сохраните финальный снимок NAS, переименуйте папку <code>PAUSE</code> в <code>PAUSE.old</code> и запустите <code>setrans-sync</code>. Проверьте две свежие строки <code>Committed 31 tables</code> с интервалом около пяти минут.</p>
+</section>
+</main>
+<footer><a href="nas-switch-card.html">Переключение на NAS</a> · <a href="nas-failover.md">Полная инструкция</a></footer>
+</body>
+</html>
