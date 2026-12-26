@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Аварийное переключение Beget → Synology</title>
+<style>
+:root{color-scheme:light;font:16px/1.45 system-ui,sans-serif;color:#142332;background:#eaf1f5}
+*{box-sizing:border-box}
+body{max-width:780px;margin:0 auto;padding:24px}
+header{background:#12304a;color:#fff;padding:22px;border-radius:14px}
+h1{font-size:clamp(23px,5vw,36px);line-height:1.15;margin:0}
+header p{margin:8px 0 0;color:#daecf9}
+main{display:grid;gap:18px;margin-top:18px}
+section{position:relative;background:#fff;border:1px solid #c7d7e2;border-radius:12px;padding:14px 18px;break-inside:avoid}
+main section+section::before{content:"↓";position:absolute;top:-21px;left:22px;color:#24567a;font-weight:800}
+h2{font-size:19px;margin:0 0 5px}
+p{margin:5px 0}
+a{color:#145382}
+code{background:#edf3f7;padding:1px 4px;overflow-wrap:anywhere}
+.stop{border-left:6px solid #b64236}
+.stop strong{color:#9e342b}
+table{width:100%;border-collapse:collapse;text-align:left}
+th,td{border-bottom:1px solid #d6e1ea;padding:3px 6px}
+footer{padding:10px 0 0}
+@media print{ @page{size:A4;margin:11mm} :root{background:white;font-size:12px} body{padding:0;max-width:none} header{background:white;color:#142332;border:1px solid #c7d7e2;padding:10px} header p{color:#142332} h1{font-size:23px} main{gap:14px;margin-top:12px} section{padding:7px 10px} h2{font-size:15px} main section+section::before{top:-17px} }
+</style>
+</head>
+<body>
+<header>
+<h1>Beget → Synology</h1>
+<p>Аварийное переключение setrans.online · NAS на томе 1</p>
+</header>
+<main>
+<section>
+<h2>1. Проверьте резерв</h2>
+<p>Откройте DSM по адресу <code>192.168.1.81:5001</code>. В Container Manager → Контейнер проверьте <code>setrans-current-web</code> и <code>setrans-current-mobile</code>. Оба должны быть исправны. В журнале <code>setrans-sync</code> найдите последнюю строку <code>Committed 31 tables</code>. Время указано в UTC.</p>
+<p>С телефона через мобильную сеть откройте <a href="https://reserve.setrans.online/">reserve.setrans.online</a>. Ожидается <code>Setrans reserve HTTPS OK</code>. При устаревшей копии согласуйте возможную потерю последних заявок.</p>
+</section>
+<section class="stop">
+<h2>2. Остановите запись на Beget</h2>
+<p>Подтвердите аварию через второе подключение и панель Beget. Если VPS доступен, закройте запись для обоих сайтов, остановите фоновые процессы и дождитесь последнего успешного копирования. Затем выключите VPS через панель и дождитесь подтверждения.</p>
+<p><strong>Стоп, если запись на Beget всё ещё возможна.</strong> Ошибка сайта сама по себе этого не подтверждает.</p>
+</section>
+<section>
+<h2>3. Зафиксируйте копию на NAS</h2>
+<p>В File Station → <code>setrans-reserve</code> → <code>edge</code> → <code>control</code> создайте папку <code>PAUSE</code>. В Container Manager → Контейнер выберите <code>setrans-sync</code> → <strong>Остановить</strong>. Проверьте статус и сохраните снимок базы <code>reserve</code>.</p>
+</section>
+<section>
+<h2>4. Измените три существующие записи A</h2>
+<p>В <a href="https://cp.beget.com/dns">DNS Beget</a> откройте зону <code>setrans.online</code>. В каждой строке замените старый IP новым и сохраните.</p>
+<table><thead><tr><th>Имя</th><th>Было · Beget</th><th>Станет · NAS</th></tr></thead><tbody>
+<tr><td>setrans.online</td><td>185.225.35.217</td><td>46.188.9.35</td></tr>
+<tr><td>www.setrans.online</td><td>185.225.35.217</td><td>46.188.9.35</td></tr>
+<tr><td>m.setrans.online</td><td>185.225.35.217</td><td>46.188.9.35</td></tr>
+</tbody></table>
+</section>
+<section>
+<h2>5. Включите рабочие маршруты на NAS</h2>
+<p>В той же папке <code>control</code> переименуйте <code>sites.disabled</code> в <code>sites.caddy</code>. Папку <code>PAUSE</code> оставьте. В Container Manager перезапустите только <code>setrans-https</code>.</p>
+</section>
+<section>
+<h2>6. Проверьте с телефона и компьютера</h2>
+<p>Откройте все три адреса по HTTPS. DNS может обновляться около 10 минут и дольше. Caddy запросит сертификаты рабочих имён. При предупреждении о сертификате отложите вход. Когда HTTPS заработает, проверьте вход и наличие последней известной заявки в обеих версиях.</p>
+</section>
+</main>
+<footer><strong>Возврат на Beget.</strong> Сначала перенесите заявки, созданные на NAS. Только после проверки переноса верните DNS и возобновите синхронизацию. <a href="nas-failover.md">Полная инструкция</a>.</footer>
+</body>
+</html>
