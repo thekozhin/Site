@@ -32,7 +32,7 @@
                                                title="Неисправности не устранены"
                                                aria-label="Неисправности не устранены"></i>
                                         {% elif task.stk_returned %}
-                                            <span class="badge bg-danger" title="Возвращена в ремонт после проверки СТК" aria-label="Возвращена в ремонт после проверки СТК" style="font-size: 11px; padding: 3px 5px;">СТК</span>
+                                            <span class="badge bg-danger" title="Возвращена в ремонт после проверки СТК" aria-label="Возвращена в ремонт после проверки СТК" style="font-size: 10px; padding: 3px 5px;">СТК</span>
                                         {% endif %}
                                         <span class="repair-board-icons">
                                             {% if incontrol_boards and task.board_number in incontrol_boards %}
