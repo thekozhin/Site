@@ -141,8 +141,13 @@
                                     </div>
 
                                     {% if awaiting_otk %}
-                                    <a class="btn btn-sm btn-warning repair-status" title="Скачать документ ОТК"
-                                       href="{{ url_for('otk_document', task_id=task.id) }}">ОТК</a>
+                                    <div class="repair-status">
+                                        <a class="btn btn-sm tag-pill tag-waiting btn-task-action"
+                                           title="Скачать документ ОТК" aria-label="Скачать документ ОТК"
+                                           href="{{ url_for('otk_document', task_id=task.id) }}">
+                                            ОТК <i class="bi bi-download" aria-hidden="true"></i>
+                                        </a>
+                                    </div>
                                     {% else %}
                                     <div class="dropdown repair-status">
                                         <button class="btn btn-sm tag-pill tag-{{ task.tag }} dropdown-toggle btn-task-action"
