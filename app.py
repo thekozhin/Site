@@ -1700,7 +1700,7 @@ def index():
 
     sort_column = case(TAG_CHOICES, value=Task.tag, else_='') if sort_by == 'tag' else getattr(Task, sort_by)
     if sort_by == 'tag' and selected_park in (None, '', 'Нагатино'):
-        sort_column = case((Task.otk.has(), 'ОТК'), else_=sort_column)
+        sort_column = case((Task.otk.has(), 'В ОТК'), else_=sort_column)
     if sort_by == 'event_type':
         query = query.order_by(case((or_(Task.event_type.is_(None), Task.event_type == ''), 1), else_=0))
     direction = sort_column.desc() if order == 'desc' else sort_column.asc()

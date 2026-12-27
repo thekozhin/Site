@@ -255,7 +255,9 @@ def test_nagatino_completion_uses_configured_parks(completion, monkeypatch, impo
     assert mod.Car.query.first().mileage == 100
     journal = client.get('/?sort_by=tag').text
     assert 'Принято ОТК?' in journal and 'Скачать документ ОТК' in journal
-    assert 'class="btn btn-sm tag-pill tag-waiting btn-task-action"' in journal
+    assert 'class="btn btn-sm tag-pill tag-otk btn-task-action"' in journal
+    assert 'В ОТК <i' in journal
+    assert 'btn-danger" data-bs-dismiss="modal">Нет</button>' in journal
     document_url = f'/otk/{task_id}/document'
     assert f'src="{document_url}"' in journal
     doc = Document(BytesIO(client.get(document_url).data))

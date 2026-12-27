@@ -142,10 +142,10 @@
 
                                     {% if awaiting_otk %}
                                     <div class="repair-status">
-                                        <a class="btn btn-sm tag-pill tag-waiting btn-task-action"
-                                           title="Скачать документ ОТК" aria-label="Скачать документ ОТК"
+                                        <a class="btn btn-sm tag-pill tag-otk btn-task-action"
+                                           title="Скачать документ ОТК" aria-label="В ОТК — скачать документ"
                                            href="{{ url_for('otk_document', task_id=task.id) }}">
-                                            ОТК <i class="bi bi-download" aria-hidden="true"></i>
+                                            В ОТК <i class="bi bi-download" aria-hidden="true"></i>
                                         </a>
                                     </div>
                                     {% else %}
