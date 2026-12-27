@@ -631,9 +631,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .repair-controls .tag-success { --status-ink: #96323b; --status-fill: #f9e4e6; }
 .repair-controls .tag-otk { --status-ink: #075967; --status-fill: #d3f4f6; }
 .repair-controls .tag-pill.btn {
-    font-weight: 400;
     display: inline-flex;
-    font-size: .75rem;
     align-items: center;
     justify-content: space-between;
     min-width: 5.25rem;
@@ -661,7 +659,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
     padding: .36rem .48rem;
     border-radius: 5px;
     color: var(--journal-ink);
-    font-weight: 400;
+    font-weight: 560;
     font-size: .78rem;
 }
 .repair-status-menu .tag-option:is(:hover, :focus, [aria-pressed="true"]) {
