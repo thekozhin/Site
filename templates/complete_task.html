@@ -7,6 +7,8 @@
 {% endblock %}
 
 {% block body %}
+    {% set otk = task.otk if task.park == 'Нагатино' else none %}
+    {% set send_otk = task.park == 'Нагатино' and not otk %}
     {% set displayed_work_in = work_in_value if work_in_value is defined and work_in_value else task.work_in %}
     {% set incontrol_paused = incontrol_closure_paused(task) %}
     {% set mail_request = yandex_request_for(task) if not show_print_prompt else none %}
@@ -27,11 +29,12 @@
             <div class="card-body">
                 {% if not show_print_prompt %}
                     {% set mail_paused = mail_request and 'yandex_mail' in paused_closure_services() %}
-                    {% set main_mode = incontrol_mode_value|default(request.form.get('main_outcome', 'reject' if request.form.get('action') == 'reject' else ('complete' if request.method == 'POST' else ''))) %}
+                    {% set main_mode = incontrol_mode_value|default(request.form.get('main_outcome', 'reject' if request.form.get('action') == 'reject' else ('complete' if request.method == 'POST' or otk else ''))) %}
                     {% if incontrol_paused or mail_paused %}
                         <p id="deferredClosureNotice" class="small text-muted" {{ 'hidden' if main_mode == 'reject' else '' }}>После закрытия в списке «К отписке» будет заявка для {{ 'InControl и Яндекс Почты' if incontrol_paused and mail_paused else ('InControl' if incontrol_paused else 'Яндекс Почты') }}.</p>
                     {% endif %}
                     <form method="POST" id="completeForm">
+                        {% if otk %}<input type="hidden" name="otk_accepted" value="1">{% endif %}
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <input type="hidden" name="action" id="hidden_action" value="{{ 'reject' if incontrol_mode_value|default(request.form.get('main_outcome', 'reject' if request.form.get('action') == 'reject' else 'complete')) == 'reject' else '' }}">
                         <input type="hidden" name="completion_check_id" value="">
@@ -133,7 +136,7 @@
                         <div class="closure-actions d-flex flex-wrap align-items-center gap-2">
                             <button type="submit" class="btn btn-success" id="confirmCompleteBtn">
                                 <span class="spinner-border spinner-border-sm me-1" id="completionCheckSpinner" hidden aria-hidden="true"></span>
-                                Завершить
+                                <span id="completionLabel">{{ 'На проверку ОТК' if send_otk else 'Завершить' }}</span>
                             </button>
                             <span class="text-danger small" id="workRejectionHint" role="status" hidden>Для этой причины выберите «Отклонено».</span>
                             <span class="text-muted small" id="completionCheckMessage" role="status" aria-live="polite" hidden></span>
@@ -228,7 +231,7 @@
 
     <script src="{{ url_for('static', filename='js/completion-check.js', v='closure-concurrency') }}"></script>
     <script src="{{ url_for('static', filename='js/repair-note.js', v='1') }}"></script>
-    <script src="{{ url_for('static', filename='js/incontrol-plan.js', v='child-outcomes-right') }}"></script>
+    <script src="{{ url_for('static', filename='js/incontrol-plan.js', v='otk-1') }}"></script>
     <script src="{{ url_for('static', filename='js/incontrol-inline.js', v='closure-concurrency') }}"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
@@ -246,6 +249,8 @@
             });
             refreshRejectionDescription();
             const completionCheck = new ({{ 'InlineIncontrolController' if not incontrol_paused and incontrol_rejection_enabled and uses_inline_incontrol(task) else 'CompletionCheckController' }})(form, {
+                sendOtk: {{ send_otk|tojson }},
+                otkDecisions: {{ (otk.decisions if otk else [])|tojson }},
                 planUrl: {{ url_for('start_incontrol_plan', task_id=task.id)|tojson }},
                 previewUrl: {{ url_for('preview_completion_incontrol', task_id=task.id)|tojson }},
                 required: {{ requires_completion_check(task)|tojson }},
@@ -270,6 +275,9 @@
                 const refreshWork=()=>{
                     if (completionCheck.busy || completionCheck.submitting) return;
                     const mode=form.querySelector('input[name="main_outcome"]:checked')?.value;
+                    if (completionCheck.options.sendOtk) {
+                        document.getElementById('completionLabel').textContent = mode === 'reject' ? 'Завершить' : 'На проверку ОТК';
+                    }
                     const blocked=mode==='complete' && completionCheck.shouldRejectCompletedWork(work.value);
                     confirm.disabled=!mode || blocked;
                     completionCheck.showWorkRejectionHint(blocked);
@@ -374,6 +382,11 @@
                         workInTimeInput.focus();
                         return;
                     }
+                }
+
+                if (completionCheck.options.sendOtk && decisionMode === 'complete') {
+                    completionCheck.finish('');
+                    return;
                 }
 
                 // Если это задача TO - сначала показываем модалку сезонного обслуживания

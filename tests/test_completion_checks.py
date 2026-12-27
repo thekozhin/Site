@@ -241,17 +241,47 @@ def test_nagatino_completion_uses_configured_parks(completion, monkeypatch, impo
         sess['selected_park'] = 'Нагатино'
 
     path = f'/complete_task/{task_id}'
+    from io import BytesIO
+    from docx import Document
+
+    assert 'На проверку ОТК' in client.get(path).text
+    with monkeypatch.context() as patch:
+        patch.setattr(mod.yandex_requests, 'queue_reply', lambda *a, **kw: pytest.fail('Ранняя отписка'))
+        patch.setattr(mod.incontrol_integration, 'prepare_closure', lambda *a: pytest.fail('Раннее закрытие'))
+        assert complete(completion).status_code == 302
+    task = saved_task(completion)
+    assert task.status == 'in_repair' and task.completed_at is None
+    assert task.otk.mileage == 555
+    assert mod.Car.query.first().mileage == 100
+    journal = client.get('/?sort_by=tag').text
+    assert 'Принято ОТК?' in journal and '>ОТК</a>' in journal
+    document_url = f'/otk/{task_id}/document'
+    assert f'src="{document_url}"' in journal
+    doc = Document(BytesIO(client.get(document_url).data))
+    content = ''.join(doc.element.body.xpath('.//w:t/text()'))
+    assert any(p.paragraph_format.page_break_before and p.text.startswith('Акт оказанных услуг')
+               for p in doc.paragraphs)
+    assert 'ЗАЯВКА' in content and 'Акт оказанных услуг' in content
+    assert 'Заменён узел' in content and 'ПРИЕМО-СДАТОЧНЫЙ' not in content
+    assert complete(completion).status_code == 302
+    assert saved_task(completion).status == 'in_repair'
+    form = client.get(path + '?otk_accepted=1').text
+    assert 'Заменён узел' in form and 'value="555"' in form
+    assert 'id="completionLabel">Завершить' in form
+
     response = client.post(f'{path}/incontrol-check')
     if requires_check:
         assert response.status_code == 202
-        complete(completion)
+        complete(completion, otk_accepted='1')
         assert saved_task(completion).status == 'in_repair'
     else:
         assert response.get_json() == {'state': 'ready', 'check_id': ''}
         assert client.get(f'{path}/incontrol-preview').status_code == 409
         assert mod.completion_checks.model.query.count() == 0
-        assert complete(completion).status_code == 200
+        assert complete(completion, otk_accepted='1').status_code == 200
         assert saved_task(completion).status == 'completed'
+        assert saved_task(completion).otk is None
+        assert client.get(document_url).status_code == 404
         assert mod.incontrol_integration.outbox.model.query.count() == 0
 
 
