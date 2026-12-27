@@ -631,6 +631,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .repair-controls .tag-success { --status-ink: #96323b; --status-fill: #f9e4e6; }
 .repair-controls .tag-pill.btn {
     display: inline-flex;
+    font-size: .75rem;
     align-items: center;
     justify-content: space-between;
     min-width: 5.25rem;
