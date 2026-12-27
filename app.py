@@ -6817,9 +6817,13 @@ def start_scheduler():
     if os.getenv('YANDEX_MAIL_SYNC_EXTERNAL', '0') != '1':
         yandex_requests.register_scheduler_jobs(add_scheduler_job, run_locked_sync_job, record_integration_sync)
 
+    add_scheduler_job(
+        "startup_report_catchups",
+        run_startup_report_catchups,
+        "date",
+    )
     scheduler.start()
     application.logger.info(f"Scheduler started in pid={os.getpid()} with jobs={len(scheduler.get_jobs())}")
-    run_startup_report_catchups()
 
 @application.before_request
 def check_disabled_parks():
