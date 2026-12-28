@@ -424,70 +424,17 @@ class IncontrolClient:
         }
         """
 
+        return self.boards_from_applications(self.fetch_open_applications(org_id))
+
+    @staticmethod
+    def boards_from_applications(applications):
+        """Для каждого борта сохранить первую фазу каждого вида работ."""
         boards = {}
-        page = 1
-
-        while page <= MAX_PAGES:
-
-            params = (
-                    [('phase', phase) for phase in OPEN_PHASES]
-                    + [
-                        ('per_page', PAGE_SIZE),
-                        ('page', page)
-                    ]
-            )
-
-            data = self._get('/tasks/', params, org_id)
-
-            for task in data.get('results') or []:
-
-                board = board_of(task)
-
-                if not board:
-                    continue
-
-                # Стадии "Отклонено" и "Выполнено" — полностью игнорируем
-                if task.get('stage') in ('denied', 'completed'):
-                    continue
-
-                label_name = (
-                        (task.get('label') or {}).get('label_name') or ''
-                ).strip()
-
-
-                phase_name = (
-                    (task.get('phase') or {}).get('phase_name')
-                )
-
-                work_name = (
-                        (task.get('type_work') or {}).get('work_name') or ''
-                ).strip()
-
-                # Нам нужны только эти типы
-                if work_name not in ALLOWED_WORK_NAMES:
-                    continue
-                if label_name in IGNORED_LABELS and not repair_return_reason(work_name, phase_name, label_name):
-                    continue
-
-                boards.setdefault(board, [])
-
-                # Не добавляем один и тот же тип заявки дважды
-                already_exists = any(
-                    item['work_name'] == work_name
-                    for item in boards[board]
-                )
-
-                if not already_exists:
-                    boards[board].append({
-                        'phase_name': phase_name,
-                        'work_name': work_name
-                    })
-
-            if not data.get('next'):
-                break
-
-            page += 1
-
+        for item in applications:
+            entries = boards.setdefault(item['board'], [])
+            work = item['work_name']
+            if not any(entry['work_name'] == work for entry in entries):
+                entries.append({'work_name': work, 'phase_name': item.get('phase_name')})
         return boards
 
     def fetch_open_applications(self, org_id):
@@ -3098,12 +3045,11 @@ class IncontrolIntegration:
         return self.run_locked_job(job_name, job_func, 'incontrol_sync')
 
     def _run_scheduled_sync(self, record_result):
-        """Импортировать заявки. Дважды в час обновить значки InControl после импорта."""
-        refresh_cache = datetime.now(MOSCOW_TZ).minute in (0, 30)
-        result = self.create_tasks_from_incontrol()
+        """Обновить заявки и значки по одному снимку открытых заявок."""
+        open_by_org = {}
+        result = self.create_tasks_from_incontrol(open_by_org=open_by_org)
         record_result('create_tasks_from_incontrol', result)
-        if refresh_cache:
-            self.refresh_incontrol_statuses()
+        self.refresh_incontrol_statuses(open_by_org=open_by_org)
         return result
 
     def run_scheduled_sync(self, record_result):
@@ -3115,12 +3061,12 @@ class IncontrolIntegration:
         )
 
     def register_scheduler_jobs(self, add_job, record_result):
-        """Начинать синхронизацию в четверти часа по московскому времени."""
+        """Начинать синхронизацию каждые десять минут по московскому времени."""
         if self.enabled:
             add_job(
                 'create_tasks_from_incontrol',
                 lambda: self.run_scheduled_sync(record_result),
-                CronTrigger(minute='0,15,30,45', second=0, timezone=MOSCOW_TZ),
+                CronTrigger(minute='*/10', second=0, timezone=MOSCOW_TZ),
                 misfire_grace_time=1,
             )
 
@@ -3225,7 +3171,7 @@ class IncontrolIntegration:
             if client is not None:
                 client.session.close()
 
-    def refresh_incontrol_statuses(self):
+    def refresh_incontrol_statuses(self, *, open_by_org=None):
         """Получить снимок InControl без транзакции БД, затем обновить кеш."""
         if not self.enabled:
             return {'status': 'disabled'}
@@ -3244,19 +3190,23 @@ class IncontrolIntegration:
                 self.db.session.commit()
                 return {'status': 'ok', 'проверено': 0, 'пропущено': 0, 'ошибок': 0}
 
-            fetch_started = time.monotonic()
-            try:
-                client = self._make_incontrol_client()
-                client.authenticate()
-                open_by_org = {}
-                for org_id in ALL_ORGS:
-                    try:
-                        open_by_org[org_id] = client.fetch_open_boards(org_id)
-                    except Exception:
-                        failed_orgs.add(org_id)
-                        self.application.logger.exception('incontrol24: кеш, организация %s недоступна', org_id)
-            finally:
-                fetch_seconds += time.monotonic() - fetch_started
+            if open_by_org is not None:
+                # Отсутствующий ответ отличается от успешного пустого списка.
+                failed_orgs = set(ALL_ORGS).difference(open_by_org)
+            else:
+                fetch_started = time.monotonic()
+                try:
+                    client = self._make_incontrol_client()
+                    client.authenticate()
+                    open_by_org = {}
+                    for org_id in ALL_ORGS:
+                        try:
+                            open_by_org[org_id] = client.fetch_open_boards(org_id)
+                        except Exception:
+                            failed_orgs.add(org_id)
+                            self.application.logger.exception('incontrol24: кеш, организация %s недоступна', org_id)
+                finally:
+                    fetch_seconds += time.monotonic() - fetch_started
 
             # Перечитываем после сетевого обхода: за это время заявку могли закрыть
             # или создать вручную. ORM-соединение не удерживалось во время обхода.
@@ -3391,7 +3341,7 @@ class IncontrolIntegration:
         """Проверить, настроен ли для парка импорт или закрытие в InControl."""
         return park in self.configured_import_parks() or IncontrolRejections.park_enabled(park)
 
-    def create_tasks_from_incontrol(self):
+    def create_tasks_from_incontrol(self, *, open_by_org=None):
         """Импорт: сетевой обход, короткий отбор, затем сеть и короткая запись."""
         if not self.enabled:
             return {'status': 'disabled'}
@@ -3406,7 +3356,7 @@ class IncontrolIntegration:
             configured_parks = os.getenv('INCONTROL_RETURN_PARKS', ','.join(sorted(INCONTROL_PARKS)))
             return_parks = {name.strip() for name in configured_parks.split(',')} & INCONTROL_PARKS
         fetch_parks = import_parks | return_parks
-        if not fetch_parks:
+        if not fetch_parks and open_by_org is None:
             return {'status': 'ok', 'created': 0, 'linked': 0, 'reopened': 0, 'skipped': 0, 'errors': 0}
         self.application.logger.info('incontrol24: запуск проверки новых заявок из InControl...')
         # Функция вызывается в отдельном app_context планировщика.
@@ -3418,10 +3368,14 @@ class IncontrolIntegration:
                 client.authenticate()
                 applications = []
                 for org_id, park in ORG_TO_PARK.items():
-                    if park not in fetch_parks:
+                    if park not in fetch_parks and open_by_org is None:
                         continue
                     try:
-                        applications.extend(client.fetch_open_applications(org_id))
+                        items = client.fetch_open_applications(org_id)
+                        if open_by_org is not None:
+                            open_by_org[org_id] = IncontrolClient.boards_from_applications(items)
+                        if park in fetch_parks:
+                            applications.extend(items)
                     except Exception:
                         errors += 1
                         self.application.logger.exception('incontrol24: импорт, организация %s недоступна', org_id)
