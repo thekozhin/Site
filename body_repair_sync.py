@@ -104,6 +104,8 @@ BODY_REPAIR_STATUSES = {
     'approval_mgt': 'Согласование с МГТ',
     'waiting_parts': 'Ожидание ЗЧ',
 }
+COMMERCIAL_BODY_REPAIR_PARKS = {'1 парк', '14 парк'}
+
 BODY_REPAIR_TYPES = {
     'commercial': 'Коммерческий',
     'warranty': 'Гарантийный',
@@ -207,6 +209,7 @@ def register_body_repair_routes(application):
             active_tab=tab,
             statuses=BODY_REPAIR_STATUSES,
             repair_types=BODY_REPAIR_TYPES,
+            show_repair_type=selected_park not in COMMERCIAL_BODY_REPAIR_PARKS,
             today=datetime.now(tz).date().isoformat(),
             scroll_y=request.args.get('scroll_y', 0, type=int),
         )
@@ -225,10 +228,12 @@ def register_body_repair_routes(application):
 
         bort = request.form.get('bort', '').strip()
         reason = request.form.get('reason', '').strip()
-        repair_type = request.form.get('repair_type', '')
+        repair_type = ('commercial' if selected_park in COMMERCIAL_BODY_REPAIR_PARKS
+                       else request.form.get('repair_type', ''))
         started_at_raw = request.form.get('started_at', '').strip()
         if not bort or not reason or repair_type not in BODY_REPAIR_TYPES:
-            flash('Укажите борт, причину обращения и вид кузовного ремонта.', 'error')
+            flash('Укажите борт и причину обращения.' if selected_park in COMMERCIAL_BODY_REPAIR_PARKS
+                  else 'Укажите борт, причину обращения и вид кузовного ремонта.', 'error')
             return redirect(_body_repair_return_url())
         try:
             started_at = datetime.strptime(started_at_raw, '%Y-%m-%d').date()
@@ -306,6 +311,31 @@ def register_body_repair_routes(application):
         return redirect(_body_repair_return_url())
 
 
+    def _submitted_repair_amount():
+        amount = request.form.get('amount', '').strip().replace(',', '.')
+        if not re.fullmatch(r'[0-9]{1,12}(?:[.][0-9]{1,2})?', amount):
+            flash('Введите сумму заказ-наряда в рублях и копейках, например 12500,50.', 'error')
+            return None
+        return Decimal(amount)
+
+    @application.route('/body-repair/<int:repair_id>/amount', methods=['POST'])
+    def update_body_repair_amount(repair_id):
+        if not current_user.is_authenticated:
+            return redirect(url_for('login'))
+        ensure_body_repair_table()
+        park = session.get('selected_park')
+        if not park or park not in session.get('available_parks', []):
+            abort(403)
+        repair = BodyRepair.query.filter_by(id=repair_id, park=park).with_for_update().first_or_404()
+        if not repair.is_completed:
+            abort(400)
+        amount = _submitted_repair_amount()
+        if amount is not None:
+            repair.amount = amount
+            db.session.commit()
+            flash(f'Сумма ремонта борта {repair.bort} обновлена.', 'success')
+        return redirect(url_for('body_repair', tab='ready', scroll_y=max(request.form.get('scroll_y', 0, type=int), 0)))
+
     @application.route('/body-repair/<int:repair_id>/complete', methods=['POST'])
     def complete_body_repair(repair_id):
         if not current_user.is_authenticated:
@@ -319,11 +349,10 @@ def register_body_repair_routes(application):
         repair = BodyRepair.query.filter_by(id=repair_id, park=selected_park).with_for_update().first_or_404()
         if repair.is_completed:
             return redirect(url_for('body_repair', tab='in_work'))
-        amount = request.form.get('amount', '').strip().replace(',', '.')
-        if not re.fullmatch(r'[0-9]{1,12}(?:[.][0-9]{1,2})?', amount):
-            flash('Введите сумму заказ-наряда в рублях и копейках, например 12500,50.', 'error')
+        amount = _submitted_repair_amount()
+        if amount is None:
             return redirect(url_for('body_repair', tab='in_work'))
-        repair.amount = Decimal(amount)
+        repair.amount = amount
         repair.is_completed = True
         repair.completed_at = datetime.now(tz)
         repair.reopen_pending = False
@@ -389,7 +418,10 @@ def register_body_repair_routes(application):
         bort = request.form.get('bort', '').strip()
         reason = request.form.get('reason', '').strip()
         status = request.form.get('repair_status', '')
-        repair_type = request.form.get('repair_type', '')
+        if selected_park in COMMERCIAL_BODY_REPAIR_PARKS:
+            repair_type = repair.repair_type or 'commercial'
+        else:
+            repair_type = request.form.get('repair_type', '')
         started_at_raw = request.form.get('started_at', '').strip()
         try:
             started_at = datetime.strptime(started_at_raw, '%Y-%m-%d').date() if started_at_raw else None
@@ -454,6 +486,8 @@ def register_body_repair_routes(application):
             ('Вид ремонта', 'repair_type'),
             ('Ссылка', 'source_link'),
         ]
+        if selected_park in COMMERCIAL_BODY_REPAIR_PARKS:
+            active_columns.remove(('Вид ремонта', 'repair_type'))
         ready_columns = [
             ('СБИС', 'sbis'),
             ('Заказ-наряд', 'work_order'),
@@ -724,7 +758,7 @@ def _sync_one_sheet(spreadsheet, config, worksheet, park=PARK_NAME):
                 reason=None,
                 repair_status=None,
                 started_at=None,
-                repair_type=None,
+                repair_type='commercial' if park in COMMERCIAL_BODY_REPAIR_PARKS else None,
                 source_link=link,
                 note=config['note'],
                 is_completed=False,

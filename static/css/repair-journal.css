@@ -351,7 +351,12 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .body-journal-table { min-width: 980px; }
 .body-journal-table thead th { position: sticky; top: 0; z-index: 2; }
 .body-journal-table th:is(:first-child, :nth-child(2)),
-.body-journal-table td:is(:first-child, :nth-child(2), :nth-child(6)) { white-space: nowrap; }
+.body-journal-table td:is(:first-child, :nth-child(2)) { white-space: nowrap; }
+.body-journal-table .body-repair-reason {
+    min-width: min(22rem, 75vw);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
 .body-journal-table th:last-child { text-align: right; }
 
 @media (max-width: 720px) {

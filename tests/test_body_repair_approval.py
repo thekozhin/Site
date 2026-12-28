@@ -519,3 +519,39 @@ def test_ready_date_sent_with_status(body_page, monkeypatch, index, col, cell):
     mod.db.session.commit()
     row[col] = ''
     assert sync() == []
+
+
+def test_edit_ready_amount(body_page):
+    mod, body, client, ids, token = body_page
+    url = f'/body-repair/{ids[3]}/amount'
+    data = {'amount': '123,45', 'csrf_token': token}
+    response = client.post(url, data=data)
+    assert 'tab=ready' in response.location
+    html = client.get(response.location).get_data(as_text=True)
+    assert f'action="{url}"' in html and 'value="123,45"' in html
+    client.post(url, data={**data, 'amount': '-1'})
+    mod.db.session.expire_all()
+    record = mod.db.session.get(body.BodyRepair, ids[3])
+    assert str(record.amount) == '123.45'
+    assert record.is_completed and record.completed_at is None
+    assert client.post(f'/body-repair/{ids[0]}/amount', data=data).status_code == 400
+    assert client.post(f'/body-repair/{ids[4]}/amount', data=data).status_code == 404
+
+
+@pytest.mark.parametrize('park', ['1 парк', '14 парк', 'Красная Пахра'])
+def test_station_repair_type(body_page, park):
+    mod, body, client, _, token = body_page
+    with client.session_transaction() as sess:
+        sess['available_parks'] = [park]
+        sess['selected_park'] = park
+    selectable = park == 'Красная Пахра'
+    for tab in ('in_work', 'ready'):
+        html = client.get(f'/body-repair?tab={tab}').get_data(as_text=True)
+        assert ('<th>Вид ремонта</th>' in html) == selectable
+        assert ('name="repair_type"' in html) == selectable
+    data = dict(bort='777111', reason='Ремонт', started_at='2026-01-01', csrf_token=token)
+    if selectable:
+        data['repair_type'] = 'warranty'
+    client.post('/body-repair/add', data=data)
+    record = body.BodyRepair.query.filter_by(park=park, bort='777111').one()
+    assert record.repair_type == ('warranty' if selectable else 'commercial')
