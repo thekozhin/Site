@@ -137,8 +137,7 @@ window.IncontrolPlan = class IncontrolPlan {
         this.work.required=!this.workWrapper.hidden;
         this.workLabel.textContent=mode==='reject'?'Причина отклонения:':'Выполненные работы:';
         if (mode==='reject' && !this.locked) this.field.value='';
-        const sendOtk = this.c.options.sendOtk && mode !== 'reject';
-        this.setConfirmLabel(sendOtk ? 'На проверку ОТК' : (this.c.offlineActive ? 'Закрыть в Сетранс' : 'Завершить'));
+        this.setConfirmLabel(this.c.offlineActive ? 'Закрыть в Сетранс' : 'Завершить');
         this.update();
     }
     update() {
