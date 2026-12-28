@@ -1,7 +1,7 @@
 """Сеть без ORM-транзакции, сохранность кеша и защита фоновых заданий."""
 from datetime import datetime, timedelta
 
-from incontrol import IncontrolClient, MOSCOW_TZ, incontrol_now
+from incontrol import ALL_ORGS, IncontrolClient, MOSCOW_TZ, incontrol_now
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -612,23 +612,45 @@ def test_incontrol_sync_exact_times_and_common_mutex(sync, monkeypatch):
     integration = sync.incontrol_integration
     monkeypatch.setattr(sync, 'record_integration_sync', lambda name, result: calls.append('record'))
     monkeypatch.setattr(integration, 'run_locked_job', locked)
-    monkeypatch.setattr(integration, 'create_tasks_from_incontrol', lambda: calls.append('import'))
-    monkeypatch.setattr(integration, 'refresh_incontrol_statuses', lambda: calls.append('cache'))
-    start = incontrol_now().replace(hour=10, minute=0, second=0, microsecond=0)
-    clock = Mock()
-    monkeypatch.setattr('incontrol.datetime', clock)
+    monkeypatch.setattr(integration, 'create_tasks_from_incontrol', lambda **kw: calls.append('import'))
+    monkeypatch.setattr(integration, 'refresh_incontrol_statuses', lambda **kw: calls.append('cache'))
     sync.start_scheduler()
 
     assert 'refresh_incontrol_statuses' not in jobs
     job, trigger, options = jobs['create_tasks_from_incontrol']
     assert options == {'misfire_grace_time': 1}
-    clock.now.return_value = start
-    assert sync_run_times(trigger) == ['10:00:00', '10:15:00', '10:30:00', '10:45:00', '11:00:00']
-    for minute in (0, 15, 30, 45):
-        clock.now.return_value = start.replace(minute=minute)
+    assert sync_run_times(trigger) == ['10:00:00', '10:10:00', '10:20:00', '10:30:00', '10:40:00']
+    for _ in range(6):
         job()
-    assert calls == ['import', 'record', 'cache', 'import', 'record',
-                     'import', 'record', 'cache', 'import', 'record']
+    assert calls == ['import', 'record', 'cache'] * 6
+
+
+def test_shared_snapshot_imports_and_preserves_unavailable_badges(sync, monkeypatch):
+    add_car(sync)
+    add_task(sync, '123456', 'Красная Пахра')
+    add_badge(sync, '123456')
+    client = use_client(sync, monkeypatch, applications={1069: [incoming(phase_name='Новое.')]},
+                        failed_orgs={1060})
+    client.fetch_open_applications = Mock(wraps=client.fetch_open_applications)
+    client.fetch_open_boards = Mock()
+    result = sync.incontrol_integration._run_scheduled_sync(Mock())
+    assert result['created'] == 1
+    assert result['errors'] == 1
+    assert [c.args[0] for c in client.fetch_open_applications.call_args_list] == list(ALL_ORGS)
+    client.fetch_open_boards.assert_not_called()
+    client.session.close.assert_called_once()
+    assert cached(sync) == {('164076', 'Заявка на ремонт'), ('123456', 'Заявка на ремонт')}
+
+
+def test_badges_without_import_or_returns(sync, monkeypatch):
+    monkeypatch.setenv('INCONTROL_IMPORT_PARKS', '')
+    monkeypatch.setenv('INCONTROL_RETURNS_ENABLED', '0')
+    add_task(sync)
+    add_car(sync, '164077')
+    use_client(sync, monkeypatch, applications={1069: [incoming(), incoming(124, '164077')]})
+    result = sync.incontrol_integration._run_scheduled_sync(Mock())
+    assert result['created'] == 0
+    assert cached(sync) == {('164076', 'Заявка на ремонт')}
 
 
 def test_mail_scheduler_processes_replies_import_and_index_under_one_lock(sync, monkeypatch):
