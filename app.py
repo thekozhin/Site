@@ -6581,6 +6581,12 @@ def update_event_status():
 
     return jsonify({'success': False, 'error': 'Task not found'}), 404
 
+@application.route('/updates')
+@login_required
+def updates():
+    return render_template('updates.html')
+
+
 @application.route('/dashboard')
 @login_required
 def dashboard():
