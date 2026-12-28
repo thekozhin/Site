@@ -519,3 +519,20 @@ def test_ready_date_sent_with_status(body_page, monkeypatch, index, col, cell):
     mod.db.session.commit()
     row[col] = ''
     assert sync() == []
+
+
+def test_edit_ready_amount(body_page):
+    mod, body, client, ids, token = body_page
+    url = f'/body-repair/{ids[3]}/amount'
+    data = {'amount': '123,45', 'csrf_token': token}
+    response = client.post(url, data=data)
+    assert 'tab=ready' in response.location
+    html = client.get(response.location).get_data(as_text=True)
+    assert f'action="{url}"' in html and 'value="123,45"' in html
+    client.post(url, data={**data, 'amount': '-1'})
+    mod.db.session.expire_all()
+    record = mod.db.session.get(body.BodyRepair, ids[3])
+    assert str(record.amount) == '123.45'
+    assert record.is_completed and record.completed_at is None
+    assert client.post(f'/body-repair/{ids[0]}/amount', data=data).status_code == 400
+    assert client.post(f'/body-repair/{ids[4]}/amount', data=data).status_code == 404

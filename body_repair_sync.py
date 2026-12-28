@@ -306,6 +306,31 @@ def register_body_repair_routes(application):
         return redirect(_body_repair_return_url())
 
 
+    def _submitted_repair_amount():
+        amount = request.form.get('amount', '').strip().replace(',', '.')
+        if not re.fullmatch(r'[0-9]{1,12}(?:[.][0-9]{1,2})?', amount):
+            flash('Введите сумму заказ-наряда в рублях и копейках, например 12500,50.', 'error')
+            return None
+        return Decimal(amount)
+
+    @application.route('/body-repair/<int:repair_id>/amount', methods=['POST'])
+    def update_body_repair_amount(repair_id):
+        if not current_user.is_authenticated:
+            return redirect(url_for('login'))
+        ensure_body_repair_table()
+        park = session.get('selected_park')
+        if not park or park not in session.get('available_parks', []):
+            abort(403)
+        repair = BodyRepair.query.filter_by(id=repair_id, park=park).with_for_update().first_or_404()
+        if not repair.is_completed:
+            abort(400)
+        amount = _submitted_repair_amount()
+        if amount is not None:
+            repair.amount = amount
+            db.session.commit()
+            flash(f'Сумма ремонта борта {repair.bort} обновлена.', 'success')
+        return redirect(url_for('body_repair', tab='ready', scroll_y=max(request.form.get('scroll_y', 0, type=int), 0)))
+
     @application.route('/body-repair/<int:repair_id>/complete', methods=['POST'])
     def complete_body_repair(repair_id):
         if not current_user.is_authenticated:
@@ -319,11 +344,10 @@ def register_body_repair_routes(application):
         repair = BodyRepair.query.filter_by(id=repair_id, park=selected_park).with_for_update().first_or_404()
         if repair.is_completed:
             return redirect(url_for('body_repair', tab='in_work'))
-        amount = request.form.get('amount', '').strip().replace(',', '.')
-        if not re.fullmatch(r'[0-9]{1,12}(?:[.][0-9]{1,2})?', amount):
-            flash('Введите сумму заказ-наряда в рублях и копейках, например 12500,50.', 'error')
+        amount = _submitted_repair_amount()
+        if amount is None:
             return redirect(url_for('body_repair', tab='in_work'))
-        repair.amount = Decimal(amount)
+        repair.amount = amount
         repair.is_completed = True
         repair.completed_at = datetime.now(tz)
         repair.reopen_pending = False
