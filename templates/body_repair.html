@@ -143,17 +143,16 @@
                     <td>{{ repair.work_order or '—' }}</td>
                     {% if ready %}
                     <td class="text-nowrap" data-sort="{{ repair.amount if repair.amount is not none else '' }}">
-                        <form method="POST" class="input-group input-group-sm flex-nowrap" style="min-width: 10rem"
+                        <form method="POST" style="min-width: 8rem"
                               action="{{ url_for('update_body_repair_amount', repair_id=repair.id) }}"
                               onsubmit="this.elements.scroll_y.value=window.scrollY">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <input type="hidden" name="scroll_y" value="0">
-                            <input class="form-control" name="amount" inputmode="decimal" required
+                            <input class="form-control form-control-sm" name="amount" inputmode="decimal" required
+                                   onchange="this.form.requestSubmit()"
                                    value="{{ repair.amount|string|replace('.', ',') if repair.amount is not none else '' }}"
                                    pattern="[0-9]{1,12}([.,][0-9]{1,2})?" placeholder="—"
                                    title="До 12 цифр и до двух знаков после запятой" aria-label="Сумма ремонта борта {{ repair.bort }}">
-                            <button class="btn btn-outline-primary" type="submit" title="Сохранить сумму"
-                                    aria-label="Сохранить сумму по борту {{ repair.bort }}"><i class="bi bi-check-lg"></i></button>
                         </form>
                     </td>
                     {% endif %}
