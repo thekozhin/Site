@@ -61,6 +61,10 @@ class FakeClient:
             raise RuntimeError('org unavailable')
         return self.badges.get(org, {})
 
+    def fetch_park(self, org, auth_lock):
+        with self.mod.application.app_context():
+            return self.fetch_open_applications(org)
+
     def fetch_open_applications(self, org):
         self.no_orm_transaction()
         if org in self.failed_orgs:
@@ -636,7 +640,7 @@ def test_shared_snapshot_imports_and_preserves_unavailable_badges(sync, monkeypa
     result = sync.incontrol_integration._run_scheduled_sync(Mock())
     assert result['created'] == 1
     assert result['errors'] == 1
-    assert [c.args[0] for c in client.fetch_open_applications.call_args_list] == list(ALL_ORGS)
+    assert sorted(c.args[0] for c in client.fetch_open_applications.call_args_list) == sorted(ALL_ORGS)
     client.fetch_open_boards.assert_not_called()
     client.session.close.assert_called_once()
     assert cached(sync) == {('164076', 'Заявка на ремонт'), ('123456', 'Заявка на ремонт')}
@@ -743,7 +747,7 @@ def test_import_skips_new_tasks_for_return_only_park(sync, monkeypatch):
     client.fetch_open_applications = Mock(wraps=client.fetch_open_applications)
     result = sync.incontrol_integration.create_tasks_from_incontrol()
     assert result['status'] == 'ok'
-    assert [call.args[0] for call in client.fetch_open_applications.call_args_list] == [1069, 1065]
+    assert sorted(call.args[0] for call in client.fetch_open_applications.call_args_list) == [1065, 1069]
     assert sync.Task.query.count() == 0
 
 
@@ -782,3 +786,45 @@ def test_service_import(sync, monkeypatch, kind, scheduled):
             kind, 'ДОП, Проверить двери при ТО-1', 'Кузовные работы, Передний бампер',
         ]
         assert sync.incontrol_integration.create_tasks_from_incontrol()['created'] == 0
+
+
+def test_two_parallel_parks_share_one_token_renewal(sync, monkeypatch):
+    import threading
+
+    client = IncontrolClient('test', 'test')
+    client._apply_tokens({'access': 'old'})
+    client.authenticate = Mock()
+    client._renew = Mock(side_effect=lambda: client._apply_tokens({'access': 'new'}))
+    monkeypatch.setattr(sync.incontrol_integration, '_make_incontrol_client', lambda: client)
+    barrier = threading.Barrier(2, timeout=3)
+    lock = threading.Lock()
+    sessions = []
+    active = peak = 0
+
+    def fetch(worker, org):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(active, peak)
+            sessions.append(worker.session)
+            first_pair = len(sessions) <= 2
+            worker.session.close = Mock(wraps=worker.session.close)
+        try:
+            if first_pair:
+                assert worker.session.headers['Authorization'] == 'JWT old'
+                barrier.wait()
+                worker._renew()
+            assert worker.session.headers['Authorization'] == 'JWT new'
+            return []
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(IncontrolClient, 'fetch_open_applications', fetch)
+    result = sync.incontrol_integration._run_scheduled_sync(Mock())
+    assert result['errors'] == 0
+    assert peak == 2
+    assert len(set(sessions)) == len(ALL_ORGS)
+    client._renew.assert_called_once()
+    for session in sessions:
+        session.close.assert_called_once()
