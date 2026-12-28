@@ -10,6 +10,7 @@
     'МГТ0084-25': '15'
 } %}
 {% for task in tasks %}
+                        {% set awaiting_otk = task.park == 'Нагатино' and task.otk %}
                         {% set contract = elcars.get(task.board_number) or cars.get(task.board_number) %}
                         <div data-task-id="{{ task.id }}"
                              class="list-group-item repair-row {% if elcars.get(task.board_number) == 'МГТ0019-25' and selected_park == 'Красная Пахра' %}highlight-green{% endif %}">
@@ -139,6 +140,15 @@
                                         </ul>
                                     </div>
 
+                                    {% if awaiting_otk %}
+                                    <div class="repair-status">
+                                        <a class="btn btn-sm tag-pill tag-otk btn-task-action"
+                                           title="Скачать документ ОТК" aria-label="В ОТК — скачать документ"
+                                           href="{{ url_for('otk_document', task_id=task.id) }}">
+                                            В ОТК <i class="bi bi-download" aria-hidden="true"></i>
+                                        </a>
+                                    </div>
+                                    {% else %}
                                     <div class="dropdown repair-status">
                                         <button class="btn btn-sm tag-pill tag-{{ task.tag }} dropdown-toggle btn-task-action"
                                                 type="button"
@@ -162,6 +172,7 @@
                                         </ul>
                                     </div>
 
+                                    {% endif %}
                                     {% if task.created_at %}
                                         {% set submitted_day = format_datetime(task.created_at, '%Y-%m-%d') %}
                                         <time class="repair-date" datetime="{{ task.created_at.isoformat() }}"
@@ -187,10 +198,18 @@
                                         {{ 'Комментарий' if task.tag == 'success' and task.repair_note and task.repair_note.ready else 'Завершить' }}
                                     </button>
                                     {% else %}
+                                    {% if awaiting_otk %}
+                                    <button type="button" class="btn btn-sm repair-finish"
+                                            data-bs-toggle="modal" data-bs-target="#otkAcceptance"
+                                            data-url="{{ url_for('complete_task', task_id=task.id, otk_accepted=1, sort_by=index_sort_by, order=index_sort_order) }}">
+                                        Завершить
+                                    </button>
+                                    {% else %}
                                     <a data-preserve-repair-scroll href="{{ url_for('complete_task', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
                                        class="btn btn-sm repair-finish">
                                         Завершить
                                     </a>
+                                    {% endif %}
                                     {% endif %}
                                 </div>
                             </div>

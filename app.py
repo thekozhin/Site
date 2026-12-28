@@ -665,6 +665,7 @@ class Task(db.Model):
     stk_returned = db.Column(db.Boolean, nullable=False, server_default='0')
     unresolved_returned = db.Column(db.Boolean, nullable=False, server_default='0')
     yandex_reply_lookup = db.Column(db.Boolean, nullable=False, server_default='0', index=True)
+    otk = db.relationship('TaskOtk', uselist=False, cascade='all, delete-orphan', passive_deletes=True)
     repair_note = db.relationship('TaskRepairNote', uselist=False, cascade='all, delete-orphan', passive_deletes=True)
 
     @property
@@ -674,6 +675,15 @@ class Task(db.Model):
             return self.repair_note.source_tag or self.tag
         return self.tag
 
+
+
+class TaskOtk(db.Model):
+    __tablename__ = 'task_otk'
+
+    task_id = db.Column(db.Integer, db.ForeignKey('task.id', ondelete='CASCADE'), primary_key=True)
+    mileage = db.Column(db.Integer, nullable=False)
+    decisions = db.Column(JSON, nullable=False)
+    document = db.deferred(db.Column(db.LargeBinary, nullable=False))
 
 
 class TaskRepairNote(db.Model):
@@ -1670,6 +1680,8 @@ def index():
     if not current_user.is_workshop_master:
         notes = notes.load_only(TaskRepairNote.source_tag, TaskRepairNote.ready)
     query = apply_park_filter(query).options(notes)
+    if selected_park in (None, '', 'Нагатино'):
+        query = query.options(selectinload(Task.otk).load_only(TaskOtk.task_id))
 
     # Проверка допустимых значений
     valid_sort_columns = ('board_number', 'created_at', 'tag', 'event_type')
@@ -1687,6 +1699,8 @@ def index():
             session['index_sort_selected'] = True
 
     sort_column = case(TAG_CHOICES, value=Task.tag, else_='') if sort_by == 'tag' else getattr(Task, sort_by)
+    if sort_by == 'tag' and selected_park in (None, '', 'Нагатино'):
+        sort_column = case((Task.otk.has(), 'В ОТК'), else_=sort_column)
     if sort_by == 'event_type':
         query = query.order_by(case((or_(Task.event_type.is_(None), Task.event_type == ''), 1), else_=0))
     direction = sort_column.desc() if order == 'desc' else sort_column.asc()
@@ -2423,6 +2437,13 @@ def complete_task(task_id):
         is_elbus = True
 
     current_mileage = vehicle.mileage if vehicle else None
+    if task.park == 'Нагатино' and task.otk:
+        current_mileage = task.otk.mileage
+        accepted = request.form.get('otk_accepted') if request.method == 'POST' else request.args.get('otk_accepted')
+        resuming = request.method == 'GET' and request.args.get('rejection_run')
+        if accepted != '1' and not resuming:
+            flash('Сначала подтвердите приёмку ОТК в списке заявок.', 'warning')
+            return redirect(url_for('index'))
     is_evacuation = task.event_type and 'эвакуация' in task.event_type.lower()
 
     if request.method == 'GET' and request.args.get('rejection_run'):
@@ -2572,6 +2593,34 @@ def complete_task(task_id):
                     mileage_value=request.form.get('mileage')
                 )
 
+        if task.park == 'Нагатино' and not task.otk and not is_reject:
+            try:
+                decisions = json.loads(request.form.get('child_decisions') or '[]')
+                if not isinstance(decisions, list) or not all(isinstance(d, dict) for d in decisions):
+                    raise ValueError
+                if not work_in or not mileage.isdecimal():
+                    raise ValueError
+            except ValueError:
+                flash('Проверьте время начала работ, пробег и работы по заявке.', 'error')
+                return render_template('complete_task.html', task=task, current_mileage=current_mileage,
+                                       is_evacuation=is_evacuation, work_in_value=work_in_str,
+                                       completed_work_value=completed_work, mileage_value=mileage), 400
+            task.work_in = work_in
+            task.completed_work = completed_work
+            try:
+                stream = task_document(task, vehicle, task.park, completed_at, otk=True, mileage=int(mileage))
+                task.otk = TaskOtk(mileage=int(mileage), decisions=decisions, document=stream.getvalue())
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+                application.logger.exception('Ошибка передачи на ОТК task_id=%s', task_id)
+                flash('Не удалось подготовить документ ОТК. Повторите отправку.', 'error')
+                return render_template('complete_task.html', task=task, current_mileage=current_mileage,
+                                       is_evacuation=is_evacuation, work_in_value=work_in_str,
+                                       completed_work_value=completed_work, mileage_value=mileage), 500
+            session['otk_download'] = task_id
+            return redirect(url_for('index'))
+
         offline, check_error, incontrol_response = incontrol_integration.prepare_closure(
             task, request.form, completed_at, completed_work, is_reject,
         )
@@ -2599,6 +2648,8 @@ def complete_task(task_id):
             vehicle.seasonal_service = request.form.get('seasonal_service', '0') == '1'
 
         # Закрываем заявку
+        if task.park == 'Нагатино':
+            task.otk = None
         task.status = 'completed'
         task.stk_returned = False
         task.unresolved_returned = False
@@ -3671,6 +3722,96 @@ def print_list():
     return render_template('print_list.html')
 
 
+def task_document(task, vehicle, selected_park, end_time, *, otk=False, mileage=None):
+    park_name = PARK_NAME.get(selected_park, selected_park or 'Не указан')
+    contract = vehicle.contract if vehicle else None
+    doc = DocxTemplate('template.docx')
+
+    description_lines = task.description.split('\n')[:5] if task.description else []
+    description_lines.extend([''] * (5 - len(description_lines)))
+
+    completed_lines = task.completed_work.split('\n')[:5] if task.completed_work else []
+    completed_lines.extend([''] * (5 - len(completed_lines)))
+
+    if mileage is None:
+        mileage = getattr(task, 'mileage', None)
+    if mileage is None:
+        mileage = getattr(vehicle, 'mileage', None)
+
+    context = {
+        'contract': contract,
+        'park_name': park_name,
+        'task_id': task.id,
+        'board_number': task.board_number,
+        'created_at': f'«{task.work_in.day}» {MONTH_NAMES[task.work_in.month]} {task.work_in.year}',
+        'h': task.work_in.hour,
+        'm': task.work_in.minute,
+        'date_go': task.work_in.strftime('%d.%m.%y'),
+        'time_go': (task.work_in + timedelta(minutes=7)).strftime('%H:%M'),
+        'date_end': end_time.strftime('%d.%m.%y') if end_time else '',
+        'time_end': end_time.strftime('%H:%M') if end_time else '',
+        'mileage': mileage if mileage is not None else 'Не указан',
+        'type_ts': vehicle.type_ts if vehicle else 'Автобус',
+        'completed_at': end_time.strftime('%d.%m.%Y %H:%M') if end_time else '',
+        'status': task.status,
+        'master': ' '.join((current_user.full_name or '').split()) if current_user.is_authenticated else 'Не указан',
+        'description_1': description_lines[0],
+        'description_2': description_lines[1],
+        'description_3': description_lines[2],
+        'description_4': description_lines[3],
+        'description_5': description_lines[4],
+        'completed_work_1': completed_lines[0],
+        'completed_work_2': completed_lines[1],
+        'completed_work_3': completed_lines[2],
+        'completed_work_4': completed_lines[3],
+        'completed_work_5': completed_lines[4],
+        'vehicle': {
+            'bort': vehicle.bort if vehicle else 'Не указан',
+            'gos_number': vehicle.gos_number if vehicle else 'Не указан',
+            'year': vehicle.year if vehicle else 'Не указан',
+            'vin': vehicle.vin if vehicle else 'Не указан',
+            'location': vehicle.location if vehicle else 'Не указан',
+            'contract': vehicle.contract if vehicle else 'Не указан',
+            'mileage': getattr(vehicle, 'mileage', 'Не указан') if vehicle else 'Не указан'
+        } if vehicle else None,
+    }
+
+    file_stream = io.BytesIO()
+    doc.render(context, autoescape=otk)
+    if otk:
+        # После акта оказанных услуг в template.docx начинается приёмо-сдаточный акт.
+        body = doc.docx.element.body
+        boundary = next(i for i, block in enumerate(body)
+                        if ''.join(block.xpath('.//w:t/text()')).startswith('ПРИЕМО-СДАТОЧНЫЙ АКТ'))
+        while boundary and not ''.join(body[boundary-1].xpath('.//w:t/text()')).strip():
+            boundary -= 1
+        section = body.xpath('.//w:sectPr')[0]
+        for block in list(body)[boundary:]:
+            body.remove(block)
+        body.append(section)
+        # Зафиксировать начало второй страницы независимо от высоты пустых строк.
+        paragraphs = doc.docx.paragraphs
+        act = next(i for i, para in enumerate(paragraphs) if para.text.startswith('Акт оказанных услуг'))
+        paragraphs[act].paragraph_format.page_break_before = True
+        for para in reversed(paragraphs[:act]):
+            if para.text.strip():
+                break
+            body.remove(para._element)
+    doc.save(file_stream)
+    file_stream.seek(0)
+
+    return file_stream
+
+
+@application.get('/otk/<int:task_id>/document')
+def otk_document(task_id):
+    task = completion_checks._task_for_user(task_id)
+    if task.park != 'Нагатино' or task.status != 'in_repair' or not task.otk:
+        abort(404)
+    return send_file(io.BytesIO(task.otk.document), as_attachment=True,
+                     download_name=f'ОТК_{task.id}_{task.board_number}.docx')
+
+
 @application.route('/print_task/<int:task_id>', methods=['GET', 'POST'])
 def print_task(task_id):
     """Готовит документ по заявке для печати с данными транспорта и парка."""
@@ -3684,72 +3825,14 @@ def print_task(task_id):
         car = Car.query.filter_by(bort=task.board_number).first()
         elcar = Elcar.query.filter_by(bort=task.board_number).first()
         selected_park = session.get('selected_park')
-        park_name = PARK_NAME.get(selected_park, selected_park if selected_park else 'Не указан')
-        vehicle = car if car else elcar
-        contract = car.contract if car else elcar.contract if elcar else None
-
-        if request.method != 'POST':
-            return redirect(url_for('index'))
-
+        vehicle = car or elcar
         template_path = "template.docx"
         if not os.path.exists(template_path):
             flash('Шаблон документа не найден', 'error')
             application.logger.error(f'Файл шаблона не найден: {template_path}')
             return redirect(url_for('complete_task', task_id=task_id))
 
-        doc = DocxTemplate(template_path)
-
-        description_lines = task.description.split('\n')[:5] if task.description else []
-        description_lines.extend([''] * (5 - len(description_lines)))
-
-        completed_lines = task.completed_work.split('\n')[:5] if task.completed_work else []
-        completed_lines.extend([''] * (5 - len(completed_lines)))
-
-        mileage = task.mileage if hasattr(task, 'mileage') and task.mileage is not None else \
-            vehicle.mileage if vehicle and hasattr(vehicle, 'mileage') else None
-
-        context = {
-            'contract': contract,
-            'park_name': park_name,
-            'task_id': task.id,
-            'board_number': task.board_number,
-            'created_at': f'«{task.work_in.day}» {MONTH_NAMES[task.work_in.month]} {task.work_in.year}',
-            'h': task.work_in.hour,
-            'm': task.work_in.minute,
-            'date_go': task.work_in.strftime('%d.%m.%y'),
-            'time_go': (task.work_in + timedelta(minutes=7)).strftime('%H:%M'),
-            'date_end': task.completed_at.strftime('%d.%m.%y') if task.completed_at else '',
-            'time_end': task.completed_at.strftime('%H:%M') if task.completed_at else '',
-            'mileage': mileage if mileage is not None else 'Не указан',
-            'type_ts': vehicle.type_ts if vehicle else 'Автобус',
-            'completed_at': task.completed_at.strftime('%d.%m.%Y %H:%M') if task.completed_at else '',
-            'status': task.status,
-            'master': ' '.join((current_user.full_name or '').split()) if current_user.is_authenticated else 'Не указан',
-            'description_1': description_lines[0],
-            'description_2': description_lines[1],
-            'description_3': description_lines[2],
-            'description_4': description_lines[3],
-            'description_5': description_lines[4],
-            'completed_work_1': completed_lines[0],
-            'completed_work_2': completed_lines[1],
-            'completed_work_3': completed_lines[2],
-            'completed_work_4': completed_lines[3],
-            'completed_work_5': completed_lines[4],
-            'vehicle': {
-                'bort': vehicle.bort if vehicle else 'Не указан',
-                'gos_number': vehicle.gos_number if vehicle else 'Не указан',
-                'year': vehicle.year if vehicle else 'Не указан',
-                'vin': vehicle.vin if vehicle else 'Не указан',
-                'location': vehicle.location if vehicle else 'Не указан',
-                'contract': vehicle.contract if vehicle else 'Не указан',
-                'mileage': getattr(vehicle, 'mileage', 'Не указан') if vehicle else 'Не указан'
-            } if vehicle else None,
-        }
-
-        file_stream = io.BytesIO()
-        doc.render(context)
-        doc.save(file_stream)
-        file_stream.seek(0)
+        file_stream = task_document(task, vehicle, selected_park, task.completed_at)
 
         filename = f"Заявка_{task.id}_{task.board_number}.docx"
         response = make_response(send_file(
@@ -6817,9 +6900,13 @@ def start_scheduler():
     if os.getenv('YANDEX_MAIL_SYNC_EXTERNAL', '0') != '1':
         yandex_requests.register_scheduler_jobs(add_scheduler_job, run_locked_sync_job, record_integration_sync)
 
+    add_scheduler_job(
+        "startup_report_catchups",
+        run_startup_report_catchups,
+        "date",
+    )
     scheduler.start()
     application.logger.info(f"Scheduler started in pid={os.getpid()} with jobs={len(scheduler.get_jobs())}")
-    run_startup_report_catchups()
 
 @application.before_request
 def check_disabled_parks():

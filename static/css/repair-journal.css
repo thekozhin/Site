@@ -629,6 +629,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .repair-controls :is(.tag-to, .tag-gto, .tag-otm) { --status-ink: #335484; --status-fill: #e7edf7; }
 .repair-controls .tag-body { --status-ink: #5b367e; --status-fill: #ede2fa; }
 .repair-controls .tag-success { --status-ink: #96323b; --status-fill: #f9e4e6; }
+.repair-controls .tag-otk { --status-ink: #075967; --status-fill: #d3f4f6; }
 .repair-controls .tag-pill.btn {
     display: inline-flex;
     align-items: center;

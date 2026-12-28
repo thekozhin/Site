@@ -61,13 +61,15 @@ window.IncontrolPlan = class IncontrolPlan {
         }
         this.workWrapper.hidden=true;this.work.required=false;this.locked=locked;
         const heading=document.createElement('p');heading.className='fw-semibold mb-2';heading.textContent='Описание заявки:';this.container.append(heading);
-        const saved=new Map((state.decisions || []).map(item=>[item.id,item]));
+        const draft = !locked && !state.decisions?.length && this.c.options.otkDecisions?.length;
+        const decisions = draft ? this.c.options.otkDecisions : state.decisions;
+        const saved=new Map((decisions || []).map(item=>[item.id,item]));
         if (locked && state.decisions?.length) this.field.value=JSON.stringify(state.decisions);
         this.cards=[];
         for (const [index,item] of this.items.entries()) {
-            const prior=saved.get(item.id);
             const normalized=String(item.phase || '').toLowerCase().replace(/[.]/g,'').trim();
             const terminal=normalized==='выполнено' || normalized==='отклонено';
+            const prior = terminal && draft ? null : saved.get(item.id);
             let action=prior?.action || (terminal ? (normalized==='выполнено'?'complete':'reject') : '');
             const card=document.createElement('div');card.className='mb-3';
             const row=document.createElement('div');row.className='d-flex flex-wrap align-items-start justify-content-between gap-2 mb-1';
@@ -107,8 +109,7 @@ window.IncontrolPlan = class IncontrolPlan {
         this.applyMode();
     }
     setConfirmLabel(text) {
-        [...this.confirm.childNodes].filter(node=>node.nodeType===Node.TEXT_NODE).forEach(node=>node.remove());
-        this.confirm.append(document.createTextNode(' '+text));
+        document.getElementById('completionLabel').textContent = text;
     }
     mainMode() {return this.modeInputs?.find(input=>input.checked)?.value || '';}
     applyMode() {
@@ -136,7 +137,8 @@ window.IncontrolPlan = class IncontrolPlan {
         this.work.required=!this.workWrapper.hidden;
         this.workLabel.textContent=mode==='reject'?'Причина отклонения:':'Выполненные работы:';
         if (mode==='reject' && !this.locked) this.field.value='';
-        this.setConfirmLabel(this.c.offlineActive ? 'Закрыть в Сетранс' : 'Завершить');
+        const sendOtk = this.c.options.sendOtk && mode !== 'reject';
+        this.setConfirmLabel(sendOtk ? 'На проверку ОТК' : (this.c.offlineActive ? 'Закрыть в Сетранс' : 'Завершить'));
         this.update();
     }
     update() {
