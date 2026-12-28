@@ -580,9 +580,10 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .repair-row[hidden] { display: none; }
 .repair-board, .archive-board, .journal-board-number { color: var(--journal-blue); font-size: 16px; font-weight: 700; }
 .repair-board { display: flex; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; align-items: center; gap: 5px; margin: 0; }
+.repair-board > a { flex: 0 0 7ch; font-variant-numeric: tabular-nums; }
 .repair-contract-label {
     flex: none;
-    min-width: 16px;
+    min-width: 22px;
     padding: 1px 3px;
     border-radius: 4px;
     background: #edf1f5;
