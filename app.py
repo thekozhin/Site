@@ -1986,9 +1986,8 @@ def about():
     history_board = None
     if search_term:
         vehicle_search = f'%{search_term}%'
-        board_search = f'{search_term}%'
         search_filters = [
-            Task.board_number.ilike(board_search),
+            Task.board_number.ilike(vehicle_search),
             Task.vin.ilike(vehicle_search),
             Task.description.ilike(vehicle_search),
             Task.completed_work.ilike(vehicle_search)
@@ -2003,17 +2002,17 @@ def about():
         # По текущему бортовому номеру находим VIN для поиска по архиву.
         vehicle_vins = set()
         legacy_boards = set()
-        exact_vehicles = set()
+        matched_vehicles = set()
         for model in (Car, Elcar):
             vehicles = model.query.with_entities(model.bort, model.vin, model.location).filter(
                 model.location.in_(archive_parks if selected_park in ('Нагатино', 'Нагорная') else available_parks),
                 db.or_(
-                    model.bort.ilike(board_search),
+                    model.bort.ilike(vehicle_search),
                     model.vin.ilike(vehicle_search),
                     model.gos_number.ilike(vehicle_search)
                 )
             ).all()
-            exact_vehicles.update((vin, park) for board, vin, park in vehicles if board == search_term)
+            matched_vehicles.update(vehicles)
             vehicle_vins.update(vin for _, vin, _ in vehicles if vin)
             legacy_boards.update((board, park) for board, _, park in vehicles if board)
 
@@ -2025,14 +2024,24 @@ def about():
                 db.tuple_(Task.board_number, Task.park).in_(legacy_boards)
             ))
 
-        if not exact_vehicles:
+        # Для короткого запроса выгрузка истории возможна только при одном борте.
+        board_number = search_term
+        if re.fullmatch(r'[0-9]{4}', search_term):
+            boards = {board for board, _, _ in matched_vehicles if board and search_term in board}
+            boards.update(board for board, in query.with_entities(Task.board_number).filter(
+                Task.board_number.ilike(vehicle_search)
+            ).distinct().limit(2))
+            board_number = next(iter(boards)) if len(boards) == 1 else None
+
+        exact_vehicles = {(vin, park) for board, vin, park in matched_vehicles if board and board == board_number}
+        if board_number and not exact_vehicles:
             exact_vehicles = set(query.with_entities(Task.vin, Task.park).filter(
-                Task.board_number == search_term
+                Task.board_number == board_number
             ).distinct().limit(2).all())
 
         if len(exact_vehicles) == 1:
             vin, park = exact_vehicles.pop()
-            history_board = search_term
+            history_board = board_number
             if request.args.get('download') == 'history':
                 legacy = db.and_(
                     Task.board_number == history_board, Task.park == park,
