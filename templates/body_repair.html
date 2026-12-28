@@ -59,10 +59,6 @@
                         <label class="form-label" for="work_order">Заказ-наряд</label>
                         <input class="form-control" id="work_order" name="work_order" maxlength="50">
                     </div>
-                    <div class="col-12 col-md-4">
-                        <label class="form-label" for="reason">Причина обращения</label>
-                        <input class="form-control" id="reason" name="reason" required>
-                    </div>
                     {% if show_repair_type %}
                     <div class="col-12 col-md-3">
                         <label class="form-label" for="repair_type">Вид кузовного ремонта</label>
@@ -74,6 +70,10 @@
                     <div class="col-12 col-md-3">
                         <label class="form-label" for="started_at">Дата начала</label>
                         <input class="form-control" type="date" id="started_at" name="started_at" value="{{ today }}" required>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label" for="reason">Причина обращения</label>
+                        <textarea class="form-control" id="reason" name="reason" rows="3" required></textarea>
                     </div>
                     <div class="col-12 col-md-7">
                         <label class="form-label" for="note">Примечание</label>
@@ -157,7 +157,7 @@
                         </form>
                     </td>
                     {% endif %}
-                    <td class="text-break">{{ repair.reason or '—' }}</td>
+                    <td class="body-repair-reason">{{ repair.reason or '—' }}</td>
                     {% if not ready %}
                     <td data-sort="{{ statuses.get(repair.repair_status, '') }}">
                             <form method="POST" action="{{ url_for('update_body_repair_status', repair_id=repair.id) }}">
@@ -260,7 +260,7 @@
                     {% if show_repair_type %}
                     <div class="col-md-5"><label class="form-label" for="edit_repair_type">Вид кузовного ремонта</label><select class="form-select" id="edit_repair_type" name="repair_type"><option value="">—</option>{% for value, label in repair_types.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
                     {% endif %}
-                    <div class="col-md-6"><label class="form-label" for="edit_reason">Причина обращения</label><input class="form-control" id="edit_reason" name="reason"></div>
+                    <div class="col-12"><label class="form-label" for="edit_reason">Причина обращения</label><textarea class="form-control" id="edit_reason" name="reason" rows="3"></textarea></div>
                     <div class="col-md-6"><label class="form-label" for="edit_repair_status">Статус</label><select class="form-select" id="edit_repair_status" name="repair_status"><option value="">—</option>{% for value, label in statuses.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
                     <div class="col-md-4"><label class="form-label" for="edit_started_at">Дата начала</label><input class="form-control" type="date" id="edit_started_at" name="started_at"></div>
                     <div class="col-md-8"><label class="form-label" for="edit_note">Примечание</label><input class="form-control" id="edit_note" name="note"></div>
