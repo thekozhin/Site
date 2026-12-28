@@ -9,7 +9,7 @@
 {% block body %}
     {% if current_user.is_authenticated %}
         {% if current_user.company == 'Сетранс' %}
-            <div class="mt-4">
+            <div id="archiveResults" class="mt-4">
                 <div class="archive-toolbar">
                     <h1 class="section-title">Готовые заявки</h1>
                     <div class="d-flex flex-wrap align-items-center gap-2">
@@ -275,6 +275,7 @@
         </div>
     {% endif %}
 
+    <script src="{{ url_for('static', filename='js/archive-search.js', v='1') }}" defer></script>
     <script>
         document.addEventListener('shown.bs.modal', function (event) {
             if (!event.relatedTarget?.hasAttribute('data-archive-comment')) return;
