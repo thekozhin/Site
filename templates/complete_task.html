@@ -134,9 +134,15 @@
 
 
                         <div class="closure-actions d-flex flex-wrap align-items-center gap-2">
+                            {% if send_otk and not request.args.get('rejection_run') %}
+                            <input type="hidden" name="send_otk" value="">
+                            <button type="submit" class="btn btn-outline-primary" id="sendOtkBtn" disabled>
+                                На проверку ОТК
+                            </button>
+                            {% endif %}
                             <button type="submit" class="btn btn-success" id="confirmCompleteBtn">
                                 <span class="spinner-border spinner-border-sm me-1" id="completionCheckSpinner" hidden aria-hidden="true"></span>
-                                <span id="completionLabel">{{ 'На проверку ОТК' if send_otk else 'Завершить' }}</span>
+                                <span id="completionLabel">Завершить</span>
                             </button>
                             <span class="text-danger small" id="workRejectionHint" role="status" hidden>Для этой причины выберите «Отклонено».</span>
                             <span class="text-muted small" id="completionCheckMessage" role="status" aria-live="polite" hidden></span>
@@ -231,7 +237,7 @@
 
     <script src="{{ url_for('static', filename='js/completion-check.js', v='closure-concurrency') }}"></script>
     <script src="{{ url_for('static', filename='js/repair-note.js', v='1') }}"></script>
-    <script src="{{ url_for('static', filename='js/incontrol-plan.js', v='otk-1') }}"></script>
+    <script src="{{ url_for('static', filename='js/incontrol-plan.js', v='otk-2') }}"></script>
     <script src="{{ url_for('static', filename='js/incontrol-inline.js', v='closure-concurrency') }}"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
@@ -249,7 +255,6 @@
             });
             refreshRejectionDescription();
             const completionCheck = new ({{ 'InlineIncontrolController' if not incontrol_paused and incontrol_rejection_enabled and uses_inline_incontrol(task) else 'CompletionCheckController' }})(form, {
-                sendOtk: {{ send_otk|tojson }},
                 otkDecisions: {{ (otk.decisions if otk else [])|tojson }},
                 planUrl: {{ url_for('start_incontrol_plan', task_id=task.id)|tojson }},
                 previewUrl: {{ url_for('preview_completion_incontrol', task_id=task.id)|tojson }},
@@ -275,9 +280,6 @@
                 const refreshWork=()=>{
                     if (completionCheck.busy || completionCheck.submitting) return;
                     const mode=form.querySelector('input[name="main_outcome"]:checked')?.value;
-                    if (completionCheck.options.sendOtk) {
-                        document.getElementById('completionLabel').textContent = mode === 'reject' ? 'Завершить' : 'На проверку ОТК';
-                    }
                     const blocked=mode==='complete' && completionCheck.shouldRejectCompletedWork(work.value);
                     confirm.disabled=!mode || blocked;
                     completionCheck.showWorkRejectionHint(blocked);
@@ -306,6 +308,17 @@
             const workInTimeInput = document.getElementById('work_in_time-{{ task.id }}');
             const completedWorkInput = document.getElementById('completed_work');
             const confirmCompleteBtn = document.getElementById('confirmCompleteBtn');
+            const sendOtkBtn = document.getElementById('sendOtkBtn');
+            if (sendOtkBtn) {
+                // Оба действия зависят от тех же проверок формы и плана InControl.
+                const syncOtkButton = () => {
+                    sendOtkBtn.hidden = form.elements.main_outcome.value === 'reject';
+                    sendOtkBtn.disabled = confirmCompleteBtn.disabled || sendOtkBtn.hidden;
+                };
+                new MutationObserver(syncOtkButton).observe(confirmCompleteBtn, {attributeFilter: ['disabled']});
+                form.querySelectorAll('[name="main_outcome"]').forEach(input => input.addEventListener('change', syncOtkButton));
+                syncOtkButton();
+            }
             const hiddenActionInput = document.getElementById('hidden_action');
             {#const confirmModalEl = document.getElementById('closeConfirmModal');#}
             const evacModalEl = document.getElementById('evacuationPhotoModal');
@@ -384,7 +397,10 @@
                     }
                 }
 
-                if (completionCheck.options.sendOtk && decisionMode === 'complete') {
+                // finish() отправляет форму программно, без значения нажатой кнопки.
+                const sendForReview = sendOtkBtn && e.submitter === sendOtkBtn && decisionMode === 'complete';
+                if (sendOtkBtn) form.elements.send_otk.value = sendForReview ? '1' : '';
+                if (sendForReview) {
                     completionCheck.finish('');
                     return;
                 }

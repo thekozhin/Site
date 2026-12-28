@@ -244,11 +244,12 @@ def test_nagatino_completion_uses_configured_parks(completion, monkeypatch, impo
     from io import BytesIO
     from docx import Document
 
-    assert 'На проверку ОТК' in client.get(path).text
+    initial = client.get(path).text
+    assert 'На проверку ОТК' in initial and 'id="completionLabel">Завершить' in initial
     with monkeypatch.context() as patch:
         patch.setattr(mod.yandex_requests, 'queue_reply', lambda *a, **kw: pytest.fail('Ранняя отписка'))
         patch.setattr(mod.incontrol_integration, 'prepare_closure', lambda *a: pytest.fail('Раннее закрытие'))
-        assert complete(completion).status_code == 302
+        assert complete(completion, send_otk='1').status_code == 302
     task = saved_task(completion)
     assert task.status == 'in_repair' and task.completed_at is None
     assert task.otk.mileage == 555
@@ -269,6 +270,7 @@ def test_nagatino_completion_uses_configured_parks(completion, monkeypatch, impo
     assert complete(completion).status_code == 302
     assert saved_task(completion).status == 'in_repair'
     form = client.get(path + '?otk_accepted=1').text
+    assert 'id="sendOtkBtn"' not in form
     assert 'Заменён узел' in form and 'value="555"' in form
     assert 'id="completionLabel">Завершить' in form
 
@@ -445,3 +447,21 @@ def test_legacy_result_from_old_classifier_is_rejected(completion):
     mod.db.session.commit()
     complete(completion,job['check_id'])
     assert saved_task(completion).status=='in_repair'
+
+
+def test_nagatino_direct_completion(completion, monkeypatch):
+    mod, client, task_id = completion
+    monkeypatch.setenv('INCONTROL_IMPORT_PARKS', '14 парк')
+    monkeypatch.setenv('INCONTROL_CLOSURE_PARKS', '14 парк')
+    task = saved_task(completion)
+    task.park = 'Нагатино'
+    mod.db.session.commit()
+    with client.session_transaction() as sess:
+        sess['available_parks'] = ['Нагатино']
+        sess['selected_park'] = 'Нагатино'
+
+    assert complete(completion, send_otk='').status_code == 200
+    task = saved_task(completion)
+    assert task.status == 'completed' and task.otk is None
+    assert mod.Car.query.first().mileage == 555
+    assert client.get(f'/otk/{task_id}/document').status_code == 404

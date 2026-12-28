@@ -2593,7 +2593,8 @@ def complete_task(task_id):
                     mileage_value=request.form.get('mileage')
                 )
 
-        if task.park == 'Нагатино' and not task.otk and not is_reject:
+        if (task.park == 'Нагатино' and not task.otk and not is_reject
+                and request.form.get('send_otk') == '1'):
             try:
                 decisions = json.loads(request.form.get('child_decisions') or '[]')
                 if not isinstance(decisions, list) or not all(isinstance(d, dict) for d in decisions):
