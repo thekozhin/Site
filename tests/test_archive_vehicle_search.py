@@ -1,6 +1,9 @@
 from datetime import datetime
 
+from io import BytesIO
+
 import pytest
+from openpyxl import load_workbook
 from flask import session as csrf_session
 from flask_wtf.csrf import generate_csrf
 
@@ -110,6 +113,12 @@ def test_archive_follows_vehicle_across_parks_and_board_changes(app_ctx, model_n
 
     assert 'Архив без VIN' in client.get('/about?search=164477').get_data(as_text=True)
     html = client.get('/about?search=162999').text
+    assert 'download=history' in html
+    export = client.get('/about?search=162999&download=history')
+    sheet = load_workbook(BytesIO(export.data)).active
+    assert '162999' in sheet['A1'].value
+    assert sorted(cell.value for cell in sheet['G'][3:]) == ['Архив без VIN', 'Архив с прежним номером']
+    assert 'data-bs-target="#archiveExportModal"' in client.get('/about').text
     modal_id = f'editTaskModal-{archived.id}'
     assert f'data-bs-target="#{modal_id}"\n' in html
     assert 'data-archive-comment title="Открыть комментарий"' in html

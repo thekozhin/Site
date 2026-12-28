@@ -34,8 +34,14 @@
                                 </a>
                             {% endif %}
                         </form>
+                        {% if history_board and tasks %}
+                            <a class="btn btn-sm btn-primary" title="История борта {{ history_board }} в Excel"
+                               href="{{ url_for('about', search=history_board, download='history',
+                                                date_from=request.args.get('date_from'), date_to=request.args.get('date_to')) }}">Выгрузить</a>
+                        {% else %}
                         <button class="btn btn-sm btn-primary" type="button" data-bs-toggle="modal"
                                 data-bs-target="#archiveExportModal">Выгрузить</button>
+                        {% endif %}
                     </div>
                 </div>
 

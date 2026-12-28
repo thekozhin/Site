@@ -1983,6 +1983,7 @@ def about():
         except ValueError:
             pass
 
+    history_board = None
     if search_term:
         vehicle_search = f'%{search_term}%'
         board_search = f'{search_term}%'
@@ -2002,6 +2003,7 @@ def about():
         # По текущему бортовому номеру находим VIN для поиска по архиву.
         vehicle_vins = set()
         legacy_boards = set()
+        exact_vehicles = set()
         for model in (Car, Elcar):
             vehicles = model.query.with_entities(model.bort, model.vin, model.location).filter(
                 model.location.in_(archive_parks if selected_park in ('Нагатино', 'Нагорная') else available_parks),
@@ -2011,6 +2013,7 @@ def about():
                     model.gos_number.ilike(vehicle_search)
                 )
             ).all()
+            exact_vehicles.update((vin, park) for board, vin, park in vehicles if board == search_term)
             vehicle_vins.update(vin for _, vin, _ in vehicles if vin)
             legacy_boards.update((board, park) for board, _, park in vehicles if board)
 
@@ -2021,6 +2024,25 @@ def about():
                 db.or_(Task.vin.is_(None), Task.vin == ''),
                 db.tuple_(Task.board_number, Task.park).in_(legacy_boards)
             ))
+
+        if not exact_vehicles:
+            exact_vehicles = set(query.with_entities(Task.vin, Task.park).filter(
+                Task.board_number == search_term
+            ).distinct().limit(2).all())
+
+        if len(exact_vehicles) == 1:
+            vin, park = exact_vehicles.pop()
+            history_board = search_term
+            if request.args.get('download') == 'history':
+                legacy = db.and_(
+                    Task.board_number == history_board, Task.park == park,
+                    db.or_(Task.vin.is_(None), Task.vin == ''),
+                )
+                history = query.filter(db.or_(Task.vin == vin, legacy) if vin else legacy)
+                tasks = history.order_by(Task.completed_at.desc(), Task.id.desc()).all()
+                if tasks:
+                    return _tasks_excel(tasks, f'ИСТОРИЯ ТС — БОРТ {history_board}', f'history_{history_board}')
+                flash('Нет готовых заявок для этого борта', 'info')
 
         query = query.filter(db.or_(*search_filters))
 
@@ -2067,6 +2089,7 @@ def about():
     # 6. Формирование ответа без лишних переменных
     return render_template(
         'about.html',
+        history_board=history_board,
         tasks=paginated_tasks.items,
         pagination=paginated_tasks,
         search_term=search_term,
@@ -4698,6 +4721,13 @@ def export_all_tasks():
         flash('Нет задач для выгрузки за выбранный период', 'info')
         return redirect(url_for('index'))
 
+    period_text = f" (с {start_date_str} по {end_date_str})" if start_date_str and end_date_str else ""
+    return _tasks_excel(tasks, f"ПОЛНАЯ ВЫГРУЗКА ЗАЯВОК — {selected_park.upper()}{period_text}",
+                        f"full_tasks_{selected_park}")
+
+
+def _tasks_excel(tasks, heading, filename_prefix):
+    moscow_tz = pytz.timezone('Europe/Moscow')
     wb = Workbook()
     ws = wb.active
     ws.title = "Все заявки"
@@ -4711,9 +4741,7 @@ def export_all_tasks():
 
     now = datetime.now(moscow_tz)
 
-    # Заголовок
-    period_text = f" (с {start_date_str} по {end_date_str})" if start_date_str and end_date_str else ""
-    title = f"ПОЛНАЯ ВЫГРУЗКА ЗАЯВОК — {selected_park.upper()}{period_text} — {now.strftime('%d.%m.%Y %H:%M')}"
+    title = f"{heading} — {now.strftime('%d.%m.%Y %H:%M')}"
     ws['A1'] = title
     ws['A1'].font = Font(bold=True, size=14)
     ws['A1'].alignment = Alignment(horizontal='center', vertical='center')
@@ -4792,10 +4820,10 @@ def export_all_tasks():
     wb.save(output)
     output.seek(0)
 
-    filename = f"full_tasks_{selected_park}_{now.strftime('%Y%m%d_%H%M')}.xlsx"
+    filename = f"{filename_prefix}_{now.strftime('%Y%m%d_%H%M')}.xlsx"
 
     # Исправленное логирование (без Unicode стрелки)
-    application.logger.info(f"[EXPORT] User: {current_user.username} | Park: {selected_park} | Tasks: {len(tasks)}")
+    application.logger.info(f"[EXPORT] User: {current_user.username} | Export: {filename_prefix} | Tasks: {len(tasks)}")
 
     return send_file(output, download_name=filename, as_attachment=True,
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
