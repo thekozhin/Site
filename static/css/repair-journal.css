@@ -39,6 +39,10 @@
 }
 
 .site-brand {
+    filter: drop-shadow(0 .55px 0 #102942)
+            drop-shadow(0 .65px 0 #091e37)
+            drop-shadow(.6px 1.4px .9px #0a203c66)
+            drop-shadow(1px 3px 2.4px #0a203c55);
     gap: 8px;
     flex: none;
     color: var(--journal-ink);
