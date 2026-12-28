@@ -437,6 +437,28 @@ class IncontrolClient:
                 entries.append({'work_name': work, 'phase_name': item.get('phase_name')})
         return boards
 
+    def fetch_park(self, org_id, auth_lock):
+        # Each park owns its HTTP session. Only the parent rotates tokens.
+        worker = IncontrolClient(self.login, self.password, timeout=self.timeout)
+        started = time.monotonic()
+
+        def renew():
+            with auth_lock:
+                if worker.session.headers["Authorization"] == self.session.headers["Authorization"]:
+                    self._renew()
+                worker.session.headers["Authorization"] = self.session.headers["Authorization"]
+
+        try:
+            with auth_lock:
+                worker.session.headers["Authorization"] = self.session.headers["Authorization"]
+            worker._renew = renew
+            return worker.fetch_open_applications(org_id)
+        finally:
+            worker.session.close()
+            logging.getLogger("app").info(
+                "INCONTROL_PARK org=%s elapsed_ms=%.1f", org_id, (time.monotonic() - started) * 1000
+            )
+
     def fetch_open_applications(self, org_id):
         """Открытые заявки ALLOWED_WORK_NAMES для импорта в Task.
 
@@ -3367,18 +3389,24 @@ class IncontrolIntegration:
                 client = self._make_incontrol_client()
                 client.authenticate()
                 applications = []
-                for org_id, park in ORG_TO_PARK.items():
-                    if park not in fetch_parks and open_by_org is None:
-                        continue
-                    try:
-                        items = client.fetch_open_applications(org_id)
-                        if open_by_org is not None:
-                            open_by_org[org_id] = IncontrolClient.boards_from_applications(items)
-                        if park in fetch_parks:
-                            applications.extend(items)
-                    except Exception:
-                        errors += 1
-                        self.application.logger.exception('incontrol24: импорт, организация %s недоступна', org_id)
+                auth_lock = threading.Lock()
+                with ThreadPoolExecutor(max_workers=2, thread_name_prefix="incontrol-park") as pool:
+                    jobs = {
+                        org: pool.submit(client.fetch_park, org, auth_lock)
+                        for org, park in ORG_TO_PARK.items()
+                        if park in fetch_parks or open_by_org is not None
+                    }
+                    for org_id, job in jobs.items():
+                        park = ORG_TO_PARK[org_id]
+                        try:
+                            items = job.result()
+                            if open_by_org is not None:
+                                open_by_org[org_id] = IncontrolClient.boards_from_applications(items)
+                            if park in fetch_parks:
+                                applications.extend(items)
+                        except Exception:
+                            errors += 1
+                            self.application.logger.exception('incontrol24: импорт, организация %s недоступна', org_id)
             finally:
                 fetch_seconds += time.monotonic() - fetch_started
 
