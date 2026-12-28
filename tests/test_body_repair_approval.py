@@ -536,3 +536,22 @@ def test_edit_ready_amount(body_page):
     assert record.is_completed and record.completed_at is None
     assert client.post(f'/body-repair/{ids[0]}/amount', data=data).status_code == 400
     assert client.post(f'/body-repair/{ids[4]}/amount', data=data).status_code == 404
+
+
+@pytest.mark.parametrize('park', ['1 парк', '14 парк', 'Красная Пахра'])
+def test_station_repair_type(body_page, park):
+    mod, body, client, _, token = body_page
+    with client.session_transaction() as sess:
+        sess['available_parks'] = [park]
+        sess['selected_park'] = park
+    selectable = park == 'Красная Пахра'
+    for tab in ('in_work', 'ready'):
+        html = client.get(f'/body-repair?tab={tab}').get_data(as_text=True)
+        assert ('<th>Вид ремонта</th>' in html) == selectable
+        assert ('name="repair_type"' in html) == selectable
+    data = dict(bort='777111', reason='Ремонт', started_at='2026-01-01', csrf_token=token)
+    if selectable:
+        data['repair_type'] = 'warranty'
+    client.post('/body-repair/add', data=data)
+    record = body.BodyRepair.query.filter_by(park=park, bort='777111').one()
+    assert record.repair_type == ('warranty' if selectable else 'commercial')

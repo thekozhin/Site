@@ -104,6 +104,8 @@ BODY_REPAIR_STATUSES = {
     'approval_mgt': 'Согласование с МГТ',
     'waiting_parts': 'Ожидание ЗЧ',
 }
+COMMERCIAL_BODY_REPAIR_PARKS = {'1 парк', '14 парк'}
+
 BODY_REPAIR_TYPES = {
     'commercial': 'Коммерческий',
     'warranty': 'Гарантийный',
@@ -207,6 +209,7 @@ def register_body_repair_routes(application):
             active_tab=tab,
             statuses=BODY_REPAIR_STATUSES,
             repair_types=BODY_REPAIR_TYPES,
+            show_repair_type=selected_park not in COMMERCIAL_BODY_REPAIR_PARKS,
             today=datetime.now(tz).date().isoformat(),
             scroll_y=request.args.get('scroll_y', 0, type=int),
         )
@@ -225,10 +228,12 @@ def register_body_repair_routes(application):
 
         bort = request.form.get('bort', '').strip()
         reason = request.form.get('reason', '').strip()
-        repair_type = request.form.get('repair_type', '')
+        repair_type = ('commercial' if selected_park in COMMERCIAL_BODY_REPAIR_PARKS
+                       else request.form.get('repair_type', ''))
         started_at_raw = request.form.get('started_at', '').strip()
         if not bort or not reason or repair_type not in BODY_REPAIR_TYPES:
-            flash('Укажите борт, причину обращения и вид кузовного ремонта.', 'error')
+            flash('Укажите борт и причину обращения.' if selected_park in COMMERCIAL_BODY_REPAIR_PARKS
+                  else 'Укажите борт, причину обращения и вид кузовного ремонта.', 'error')
             return redirect(_body_repair_return_url())
         try:
             started_at = datetime.strptime(started_at_raw, '%Y-%m-%d').date()
@@ -413,7 +418,10 @@ def register_body_repair_routes(application):
         bort = request.form.get('bort', '').strip()
         reason = request.form.get('reason', '').strip()
         status = request.form.get('repair_status', '')
-        repair_type = request.form.get('repair_type', '')
+        if selected_park in COMMERCIAL_BODY_REPAIR_PARKS:
+            repair_type = repair.repair_type or 'commercial'
+        else:
+            repair_type = request.form.get('repair_type', '')
         started_at_raw = request.form.get('started_at', '').strip()
         try:
             started_at = datetime.strptime(started_at_raw, '%Y-%m-%d').date() if started_at_raw else None
@@ -478,6 +486,8 @@ def register_body_repair_routes(application):
             ('Вид ремонта', 'repair_type'),
             ('Ссылка', 'source_link'),
         ]
+        if selected_park in COMMERCIAL_BODY_REPAIR_PARKS:
+            active_columns.remove(('Вид ремонта', 'repair_type'))
         ready_columns = [
             ('СБИС', 'sbis'),
             ('Заказ-наряд', 'work_order'),
@@ -748,7 +758,7 @@ def _sync_one_sheet(spreadsheet, config, worksheet, park=PARK_NAME):
                 reason=None,
                 repair_status=None,
                 started_at=None,
-                repair_type=None,
+                repair_type='commercial' if park in COMMERCIAL_BODY_REPAIR_PARKS else None,
                 source_link=link,
                 note=config['note'],
                 is_completed=False,
