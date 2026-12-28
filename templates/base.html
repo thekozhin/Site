@@ -103,7 +103,7 @@
 
 
                 <li class="nav-item dropdown">
-                    <a class="nav-link px-2 dropdown-toggle {{ 'text-primary' if request.endpoint in ['evacuation', 'reports_ktg', 'dashboard', 'summary_reconciliation', 'to_schedule'] else 'link-secondary' }}"
+                    <a class="nav-link px-2 dropdown-toggle {{ 'text-primary' if request.endpoint in ['evacuation', 'reports_ktg', 'dashboard', 'summary_reconciliation', 'to_schedule', 'updates'] else 'link-secondary' }}"
                        href="#" id="infoDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
                         Инфо
                     </a>
@@ -197,6 +197,8 @@
                             <a class="dropdown-item" href="https://docs.google.com/spreadsheets/d/1HaqhdD2qZuC3iimiEdtl4xmZ2pjw9ngEzKX_tSXF2WU/edit?gid=870612608#gid=870612608" target="_blank"
                                rel="noopener noreferrer">Сводка кузовного ремонта</a>
                         </li>
+                        <li><a class="dropdown-item {{ 'active' if request.endpoint == 'updates' else '' }}"
+                               href="{{ url_for('updates') }}">История обновлений</a></li>
                     </ul>
                 </li>
                 {% if current_user.is_authenticated %}
@@ -376,7 +378,7 @@
 
 
     <main class="site-content">
-        {% set info_pages = [('summary_reconciliation', 'Сверка'), ('dashboard', 'Наряды и ремонт'), ('to_schedule', 'График ТО'), ('evacuation', 'Эвакуация')] %}
+        {% set info_pages = [('summary_reconciliation', 'Сверка'), ('dashboard', 'Наряды и ремонт'), ('to_schedule', 'График ТО'), ('evacuation', 'Эвакуация'), ('updates', 'История обновлений')] %}
         {% if not schedule_only and current_user.is_authenticated and (request.endpoint in (info_pages | map(attribute=0) | list) or request.endpoint == 'reports_ktg') %}
             <nav class="site-info-nav" aria-label="Разделы Инфо">
                 {% for endpoint, label in info_pages %}
