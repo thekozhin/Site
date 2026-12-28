@@ -1508,6 +1508,9 @@ def update_tag(task_id):
         flash('Неизвестный статус заявки.', 'warning')
         return redirect(url_for('index', sort_by=sort_by, order=order))
 
+    if new_tag == 'success' and current_user.is_workshop_master:
+        abort(400, 'Для статуса «Готов» опишите выполненные работы.')
+
     # --- OZCH логика ---
     if new_tag == 'ozch' and ozch_details:
         if task.description:
