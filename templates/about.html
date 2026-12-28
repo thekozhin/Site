@@ -9,7 +9,7 @@
 {% block body %}
     {% if current_user.is_authenticated %}
         {% if current_user.company == 'Сетранс' %}
-            <div class="mt-4">
+            <div id="archiveResults" class="mt-4">
                 <div class="archive-toolbar">
                     <h1 class="section-title">Готовые заявки</h1>
                     <div class="d-flex flex-wrap align-items-center gap-2">
@@ -34,8 +34,14 @@
                                 </a>
                             {% endif %}
                         </form>
+                        {% if history_board and tasks %}
+                            <a class="btn btn-sm btn-primary" title="История борта {{ history_board }} в Excel"
+                               href="{{ url_for('about', search=history_board, download='history',
+                                                date_from=request.args.get('date_from'), date_to=request.args.get('date_to')) }}">Выгрузить</a>
+                        {% else %}
                         <button class="btn btn-sm btn-primary" type="button" data-bs-toggle="modal"
                                 data-bs-target="#archiveExportModal">Выгрузить</button>
+                        {% endif %}
                     </div>
                 </div>
 
@@ -269,6 +275,7 @@
         </div>
     {% endif %}
 
+    <script src="{{ url_for('static', filename='js/archive-search.js', v='1') }}" defer></script>
     <script>
         document.addEventListener('shown.bs.modal', function (event) {
             if (!event.relatedTarget?.hasAttribute('data-archive-comment')) return;

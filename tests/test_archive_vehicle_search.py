@@ -1,6 +1,9 @@
 from datetime import datetime
 
+from io import BytesIO
+
 import pytest
+from openpyxl import load_workbook
 from flask import session as csrf_session
 from flask_wtf.csrf import generate_csrf
 
@@ -98,7 +101,7 @@ def test_archive_follows_vehicle_across_parks_and_board_changes(app_ctx, model_n
     assert (archived.board_number, archived.vin, archived.park) == ('164477', vin, parks[0])
     assert 'Архив без VIN' not in client.get('/about').get_data(as_text=True)
 
-    for search in ('162999', 'А001АА777', vin):
+    for search in ('162999', '2999', '6299', 'А001АА777', vin):
         response = client.get('/about', query_string={'search': search})
         assert response.status_code == 200
         html = response.get_data(as_text=True)
@@ -110,6 +113,23 @@ def test_archive_follows_vehicle_across_parks_and_board_changes(app_ctx, model_n
 
     assert 'Архив без VIN' in client.get('/about?search=164477').get_data(as_text=True)
     html = client.get('/about?search=162999').text
+    assert 'download=history' in html
+    export = client.get('/about?search=162999&download=history')
+    sheet = load_workbook(BytesIO(export.data)).active
+    assert '162999' in sheet['A1'].value
+    assert sorted(cell.value for cell in sheet['G'][3:]) == ['Архив без VIN', 'Архив с прежним номером']
+    assert 'data-bs-target="#archiveExportModal"' in client.get('/about').text
+    short_html = client.get('/about?search=2999').text
+    assert 'search=162999&amp;download=history' in short_html
+    assert 'Архив с прежним номером' in client.get('/about?search=4400').text
+    mod.db.session.add(mod.Task(
+        board_number='172999', vin='SECOND-VIN', description='Второй борт',
+        park=parks[1], status='completed', completed_at=closed_at,
+    ))
+    mod.db.session.commit()
+    multiple = client.get('/about?search=2999').text
+    assert 'Второй борт' in multiple and 'Архив с прежним номером' in multiple
+    assert 'download=history' not in multiple
     modal_id = f'editTaskModal-{archived.id}'
     assert f'data-bs-target="#{modal_id}"\n' in html
     assert 'data-archive-comment title="Открыть комментарий"' in html
