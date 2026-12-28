@@ -9,6 +9,12 @@
     'МГТ0223-25': '12',
     'МГТ0084-25': '15'
 } %}
+{% macro repair_note_attrs(task) -%}
+    data-bs-toggle="modal" data-bs-target="#repairNoteModal"
+    data-board="{{ task.board_number }}"
+    data-note="{{ task.repair_note.note if task.tag == 'success' and task.repair_note and task.repair_note.ready else '' }}"
+    data-url="{{ url_for('save_repair_note', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}"
+{%- endmacro %}
 {% for task in tasks %}
                         {% set awaiting_otk = task.park == 'Нагатино' and task.otk %}
                         {% set contract = elcars.get(task.board_number) or cars.get(task.board_number) %}
@@ -159,7 +165,9 @@
                                         <ul class="dropdown-menu repair-status-menu" aria-labelledby="tagDropdown{{ task.id }}">
                                             {% for value, label in TAG_CHOICES.items() %}
                                                 <li>
-                                                    <button class="dropdown-item tag-option"
+                                                    {% set needs_note = value == 'success' and current_user.is_workshop_master %}
+                                                    <button class="dropdown-item{% if not needs_note %} tag-option{% endif %}"
+                                                            {% if needs_note %}{{ repair_note_attrs(task) }}{% endif %}
                                                             data-task-id="{{ task.id }}"
                                                             data-tag="{{ value }}"
                                                             aria-pressed="{{ 'true' if task.tag == value else 'false' }}"
@@ -191,10 +199,7 @@
 
                                     {% if current_user.is_workshop_master %}
                                     <button type="button" class="btn btn-sm repair-finish"
-                                            data-bs-toggle="modal" data-bs-target="#repairNoteModal"
-                                            data-board="{{ task.board_number }}"
-                                            data-note="{{ task.repair_note.note if task.repair_note else '' }}"
-                                            data-url="{{ url_for('save_repair_note', task_id=task.id, sort_by=index_sort_by, order=index_sort_order) }}">
+                                            {{ repair_note_attrs(task) }}>
                                         {{ 'Комментарий' if task.tag == 'success' and task.repair_note and task.repair_note.ready else 'Завершить' }}
                                     </button>
                                     {% else %}

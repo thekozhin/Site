@@ -627,6 +627,12 @@ def test_workshop_handoff(index_client):
     mod.db.session.commit()
     html = client.get('/').text
     assert 'Что устранили?' in html and url in html
+    ready_button = re.search(r'<button[^>]*data-tag="success"[^>]*>', html).group()
+    assert 'data-bs-target="#repairNoteModal"' in ready_button and 'tag-option' not in ready_button
+    direct = client.post(f'/update_tag/{task.id}', data={'tag': 'success', 'csrf_token': data['csrf_token']})
+    assert direct.status_code == 400
+    mod.db.session.refresh(task)
+    assert task.tag == 'waiting'
     assert client.post(url, data=dict(data, repair_note='   ')).status_code == 400
     assert client.post(url, data=data).status_code == 302
     assert task.tag == 'success' and task.status == 'in_repair'

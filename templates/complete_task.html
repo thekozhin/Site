@@ -61,7 +61,7 @@
                             <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
                                 <div>
                                     <h2 id="repairHandoffTitle" class="h6 mb-1">Комментарий мастера</h2>
-                                    <p class="repair-note-meta mb-0">Из мобильной версии · {{ task.repair_note.author }} ·
+                                    <p class="repair-note-meta mb-0">{{ task.repair_note.author }} ·
                                         {{ format_datetime(task.repair_note.saved_at, '%d.%m.%Y %H:%M') }}</p>
                                 </div>
                                 <button type="button" class="btn btn-sm repair-insert" id="repairInsertMain" hidden>Вставить в работы</button>
