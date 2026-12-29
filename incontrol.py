@@ -459,6 +459,38 @@ class IncontrolClient:
                 "INCONTROL_PARK org=%s elapsed_ms=%.1f", org_id, (time.monotonic() - started) * 1000
             )
 
+    def _open_page(self, org_id, page, size):
+        params = [('phase', phase) for phase in OPEN_PHASES]
+        params.extend([('per_page', size), ('page', page)])
+        return self._get('/tasks/', params, org_id)
+
+    def _confirm_open_end(self, org_id, page, previous):
+        """Проверить конец списка по неполной странице с перекрытием по ID."""
+        if page <= 1 or len(previous) != PAGE_SIZE:
+            return False
+        total = (page - 1) * PAGE_SIZE
+        # При кратности обоим размерам (например, 9900) нужен другой размер.
+        for size in range(PAGE_SIZE - 1, 1, -1):
+            offset, count = divmod(total, size)
+            if count:
+                break
+        else:
+            return False
+        expected = [task.get('id') for task in previous[-count:]]
+        if any(task_id is None for task_id in expected):
+            return False
+        probe = self._open_page(org_id, offset + 1, size)
+        rows = probe.get('results')
+        if (probe.get('next', True) not in (None, False, '') or
+                probe.get('page_size', size) != size or not isinstance(rows, list) or
+                len(rows) != count or [task.get('id') for task in rows] != expected):
+            return False
+        logging.getLogger('app').info(
+            'INCONTROL_PAGE_END org=%s page=%s http=404 total=%s probe_size=%s matched=%s',
+            org_id, page, total, size, count,
+        )
+        return True
+
     def fetch_open_applications(self, org_id):
         """Открытые заявки ALLOWED_WORK_NAMES для импорта в Task.
 
@@ -475,16 +507,18 @@ class IncontrolClient:
         Фазы — OPEN_PHASES (Новое / Назначено / Принято).
         """
         applications = []
-        page = 1
+        previous = []
+        for page in range(1, MAX_PAGES + 1):
+            try:
+                data = self._open_page(org_id, page, PAGE_SIZE)
+            except IncontrolError as exc:
+                if exc.status_code == 404 and self._confirm_open_end(org_id, page, previous):
+                    break
+                raise
 
-        while page <= MAX_PAGES:
-            params = (
-                [('phase', phase) for phase in OPEN_PHASES]
-                + [('per_page', PAGE_SIZE), ('page', page)]
-            )
-            data = self._get('/tasks/', params, org_id)
-
-            for task in data.get('results') or []:
+            # Считаем исходные записи до фильтрации по типу работы и борту.
+            previous = data.get('results') or []
+            for task in previous:
                 board = board_of(task)
                 if not board:
                     continue
@@ -523,7 +557,8 @@ class IncontrolClient:
 
             if not data.get('next'):
                 break
-            page += 1
+        else:
+            raise IncontrolError('Не удалось подтвердить конец списка открытых заявок.')
 
         return applications
 
