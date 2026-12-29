@@ -256,8 +256,8 @@ def test_nagatino_completion_uses_configured_parks(completion, monkeypatch, impo
     assert mod.Car.query.first().mileage == 100
     journal = client.get('/?sort_by=tag').text
     assert 'Принято ОТК?' in journal and 'Скачать документ ОТК' in journal
-    assert 'class="btn btn-sm tag-pill tag-otk btn-task-action"' in journal
-    assert 'В ОТК <i' in journal
+    assert 'class="btn btn-sm tag-pill tag-otk dropdown-toggle btn-task-action"' in journal
+    assert 'В ОТК' in journal and 'data-from-otk="1"' in journal
     assert 'btn-danger" data-bs-dismiss="modal">Нет</button>' in journal
     document_url = f'/otk/{task_id}/document'
     assert f'src="{document_url}"' in journal
@@ -465,3 +465,27 @@ def test_nagatino_direct_completion(completion, monkeypatch):
     assert task.status == 'completed' and task.otk is None
     assert mod.Car.query.first().mileage == 555
     assert client.get(f'/otk/{task_id}/document').status_code == 404
+
+
+@pytest.mark.parametrize('tag', ['waiting', 'ozch'])
+def test_nagatino_leave_otk(completion, tag):
+    mod, client, task_id = completion
+    task = saved_task(completion)
+    task.park = 'Нагатино'
+    mod.db.session.commit()
+    with client.session_transaction() as sess:
+        sess['available_parks'] = ['Нагатино']
+        sess['selected_park'] = 'Нагатино'
+    assert complete(completion, send_otk='1').status_code == 302
+    started = saved_task(completion).work_in
+    url = f'/update_tag/{task_id}'
+    assert client.post(url, data={'tag': tag}).status_code == 409
+    data = {'tag': tag, 'from_otk': '1', 'ozch_details': 'Фильтр'}
+    assert client.post(url, data=data).status_code == 302
+    task = saved_task(completion)
+    assert task.otk is None and task.tag == tag and task.status == 'in_repair'
+    assert task.work_in == started and task.completed_work == 'Заменён узел'
+    if tag == 'ozch':
+        assert 'Фильтр' in task.description
+    assert client.get(f'/otk/{task_id}/document').status_code == 404
+    assert client.post(url, data=data).status_code == 409
