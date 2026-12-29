@@ -34,3 +34,5 @@ user-agents==2.2.0
 
 # Шифрование личных учётных данных InControl
 cryptography==50.0.2
+num2words==0.5.14
+xlwt==1.3.0

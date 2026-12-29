@@ -200,7 +200,8 @@ def test_reopen_button_is_per_ready_row_only(body_page):
     _, _, client, ids, _ = body_page
     ready = client.get('/body-repair?tab=ready').get_data(as_text=True)
     assert f'/body-repair/{ids[3]}/reopen' in ready
-    assert '<span>Возврат</span>' in ready
+    assert '<span>Возврат</span>' not in ready
+    assert 'bi-arrow-counterclockwise' in ready
     assert 'aria-label="Вернуть борт 164003 в работу"' in ready
     active = client.get('/body-repair?tab=in_work').get_data(as_text=True)
     assert '/reopen' not in active
@@ -555,3 +556,411 @@ def test_station_repair_type(body_page, park):
     client.post('/body-repair/add', data=data)
     record = body.BodyRepair.query.filter_by(park=park, bort='777111').one()
     assert record.repair_type == ('warranty' if selectable else 'commercial')
+
+
+@pytest.mark.parametrize('contract,rate', [('0058',2951.25), ('0142',3710.18)])
+def test_sbis_export(body_page, contract, rate):
+    from io import BytesIO
+    import json
+    from zipfile import ZipFile
+    import xlrd
+
+    mod, body, client, ids, token = body_page
+    repair = mod.db.session.get(body.BodyRepair, ids[3])
+    repair.work_order = 'ТС123'
+    repair.note = 'МГТ' + contract
+    mod.db.session.add(mod.Car(bort=repair.bort, location=repair.park, vin='TESTVIN'))
+    mod.db.session.commit()
+    url = f'/body-repair/{repair.id}/sbis/documents'
+    assert client.get(f'/body-repair/{ids[0]}/sbis/documents').status_code == 404
+    assert url in client.get('/body-repair?tab=ready').get_data(as_text=True)
+    assert 'sb-form' in client.get(url).get_data(as_text=True)
+    data = client.get(url+'?catalog=1').get_json()
+    assert data['rate'][0] == rate
+    work = next(i for i,r in enumerate(data['work']) if r[0]=='Снять и установить молоток')
+    part = next(i for i,r in enumerate(data['part']) if r[1]=='45104393200390') if contract=='0058' else 0
+    form = dict(start='2026-12-23',end='2026-12-24',agreed='2026-12-23',reason='Замена',
+                csrf_token=token,entries=json.dumps([['work',work,1,0.18,'П39-001'],['part',part,1,None,'001234']]))
+    response = client.post(url,data=form)
+    assert response.status_code == 200
+    with ZipFile(BytesIO(response.data)) as archive:
+        assert len(archive.namelist()) == 3
+        for name in archive.namelist():
+            assert name.endswith('.xls')
+            sheet = xlrd.open_workbook(file_contents=archive.read(name)).sheet_by_index(0)
+            values = str([sheet.row_values(i) for i in range(sheet.nrows)])
+            assert 'TESTVIN' in values
+            assert ('ТС123' if name.startswith('Ремонтный заказ') else contract) in values
+            if name.startswith('Ремонтный заказ'):
+                assert sheet.cell_value(21, 2) == 'П39-001'
+                assert sheet.cell_value(30, 2) == '001234'
+            else:
+                assert 'Цвет:' not in values and 'Синий' not in values
+            if name.startswith('Ремонтный заказ') and contract=='0058':
+                assert '6018.56' in values
+    entries = json.loads(form['entries'])
+    for row in entries:
+        code = row[4]
+        for invalid in ('', '   '):
+            row[4] = invalid
+            assert client.post(url, data=dict(form, entries=json.dumps(entries))).status_code == 400
+        row[4] = code
+    entries[0][3] = '0.5'
+    response = client.post(url, data=dict(form, entries=json.dumps(entries)))
+    with ZipFile(BytesIO(response.data)) as archive:
+        sheet = xlrd.open_workbook(file_contents=archive.read('Ремонтный заказ_ТС123.xls')).sheet_by_index(0)
+        assert sheet.cell_value(21, 11) == 0.5
+        assert sheet.cell_value(21, 12) == (1475.63 if contract == '0058' else 1855.09)
+    override = dict(form, entries=json.dumps(entries), hourly_rate='3 200,50')
+    response = client.post(url, data=override)
+    with ZipFile(BytesIO(response.data)) as archive:
+        sheet = xlrd.open_workbook(file_contents=archive.read('Ремонтный заказ_ТС123.xls')).sheet_by_index(0)
+        assert sheet.cell_value(21, 10) == 3200.50
+        assert sheet.cell_value(21, 12) == 1600.25
+    for invalid in ('', '0', '-2', '12.345'):
+        assert client.post(url, data=dict(form, hourly_rate=invalid)).status_code == 400
+    form['start']='2025-01-01'
+    assert client.post(url,data=form).status_code == 400
+
+
+def test_sbis_xls_layout_and_extra_lines():
+    from types import SimpleNamespace
+    import xlrd
+    from sbis import DATA, TEMPLATES, catalog, lines, document
+
+    car = SimpleNamespace(models='Тест', vin='VIN123', bort='012345', year=2020,
+                          gos_number='А123', mileage=1000)
+    groups = lines(catalog('0058'), 2027, [['work', 0, 2, 0.25, 'A1']]*40 + [['part', 0, 1, None, 'B1']]*3)
+    for title, filename in TEMPLATES.items():
+        result = document(title, car, 'Т-12', '0058', date(2027,1,2), date(2027,1,5),
+                          date(2027,1,3), 'Проверка', groups)
+        original = xlrd.open_workbook(str(DATA / filename), formatting_info=True).sheet_by_index(0)
+        sheet = xlrd.open_workbook(file_contents=result, formatting_info=True).sheet_by_index(0)
+        assert [c.width for c in sheet.colinfo_map.values()] == [c.width for c in original.colinfo_map.values()]
+        if filename == 'order.xls':
+            for text in ('02.01.2027', '05.01.2027', '03.01.2027', 'Проверка', 'Выполнен'):
+                assert text.encode('utf-16le') in result
+            assert '23.12.2026'.encode('utf-16le') not in result
+            assert sheet.cell_value(61, 9) == 80
+            assert sheet.cell_value(72, 9) == 3
+            assert sheet.cell_xf_index(60, 3) == original.cell_xf_index(21, 3)
+            assert (60,61,3,9) in sheet.merged_cells
+            assert sheet.cell_value(75, 12) == float(sum(r[-1] for rows in groups.values() for r in rows))
+        else:
+            assert sheet.merged_cells == original.merged_cells
+            assert sheet.cell_value(14, 5) == '012345'
+
+
+def test_saby_draft(body_page, monkeypatch, tmp_path):
+    import json
+    from base64 import b64decode
+    from unittest.mock import Mock
+    import xlrd
+    import saby_api
+
+    mod, body, client, ids, token = body_page
+    repair = mod.db.session.get(body.BodyRepair, ids[3])
+    repair.work_order = 'ТС00580540'
+    repair.note = 'МГТ0058'
+    mod.db.session.add(mod.Car(bort=repair.bort, location=repair.park, vin='TESTVIN'))
+    mod.db.session.commit()
+    monkeypatch.setattr(mod.application, 'instance_path', str(tmp_path))
+    monkeypatch.delenv('SABY_ACCESS_TOKEN', raising=False)
+    post = Mock()
+    monkeypatch.setattr(saby_api.requests, 'post', post)
+    url = f'/body-repair/{repair.id}/sbis/documents'
+    form = dict(action='saby', order=repair.work_order, csrf_token=token,
+                start='2026-12-23', agreed='2026-12-23', end='2026-12-24',
+                reason='Ремонт', hourly_rate='2134,02',
+                entries=json.dumps([['work', 0, 2, 0.5, 'A']]))
+    assert client.post(url, data=form).status_code == 503
+    post.assert_not_called()
+    monkeypatch.setenv('SABY_ACCESS_TOKEN', 'test-only')
+    post.return_value.status_code = 200
+    post.return_value.json.return_value = {'result': {'Идентификатор': 'test-id'}}
+    assert client.post(url, data=form).status_code == 201
+    assert client.post(url, data=form).status_code == 409
+    post.assert_called_once()
+    payload = post.call_args.kwargs['json']
+    assert payload['method'] == 'СБИС.ЗаписатьДокумент'
+    doc = payload['params']['Документ']
+    assert doc['Регламент']['Название'] == 'Реализация Мосгортранс (Теплый Стан)'
+    assert doc['Примечание'] == 'Ремонтный заказ-наряд ТС00580540 (2134,02 руб.) + акт приема-передачи ТС'
+    assert doc['Контрагент']['СвЮЛ']['ИНН'] == '7705002602'
+    assert len(doc['Вложение']) == 3
+    for attachment in doc['Вложение']:
+        file = attachment['Файл']
+        assert file['Имя'].endswith('.xls')
+        sheet = xlrd.open_workbook(file_contents=b64decode(file['ДвоичныеДанные'])).sheet_by_index(0)
+        if file['Имя'].startswith('Ремонтный заказ'):
+            assert sheet.cell_value(34, 12) == 2134.02
+
+
+def test_saby_personal_session(body_page, monkeypatch, tmp_path):
+    import json
+    from unittest.mock import Mock
+    import saby_api
+
+    mod, body, client, ids, token = body_page
+    monkeypatch.setattr(mod.application, 'instance_path', str(tmp_path))
+    monkeypatch.delenv('SABY_ACCESS_TOKEN', raising=False)
+    post = Mock()
+    monkeypatch.setattr(saby_api.requests, 'post', post)
+    post.return_value.status_code = 200
+    post.return_value.json.return_value = {'result': 'private-session'}
+    url = '/settings/saby'
+    assert client.get(url).status_code == 200
+    form = dict(csrf_token=token, saby_login='employee', saby_password='test-password', account='123')
+    assert client.post(url, data=form).status_code == 302
+    assert post.call_args.kwargs['json']['params']['Параметр']['НомерАккаунта'] == '123'
+    assert post.call_args.kwargs['json']['method'] == 'СБИС.Аутентифицировать'
+    page = client.get(url).get_data(as_text=True)
+    assert 'Личный сеанс сохранён' in page
+    for secret in ('test-password', 'private-session'):
+        assert secret not in page
+        assert secret.encode() not in (tmp_path / 'saby_sessions.sqlite3').read_bytes()
+    repair = mod.db.session.get(body.BodyRepair, ids[3])
+    repair.work_order = 'ТС123'
+    repair.note = 'МГТ0058'
+    mod.db.session.add(mod.Car(bort=repair.bort, location=repair.park, vin='TESTVIN'))
+    mod.db.session.commit()
+    draft = dict(action='saby', order=repair.work_order, csrf_token=token,
+                 start='2026-12-23', agreed='2026-12-23', end='2026-12-24',
+                 reason='Ремонт', entries=json.dumps([['work', 0, 1, 1, 'A']]))
+    post.return_value.status_code = 401
+    assert client.post(f'/body-repair/{repair.id}/sbis/documents', data=draft).status_code == 401
+    assert post.call_args.kwargs['headers'] == {'X-SBISSessionID': 'private-session'}
+    assert 'Личный сеанс сохранён' not in client.get(url).get_data(as_text=True)
+    post.return_value.status_code = 200
+    post.return_value.json.return_value = {'error': {'message': 'invalid'}}
+    assert client.post(url, data=form).status_code == 302
+    assert 'Личный сеанс сохранён' not in client.get(url).get_data(as_text=True)
+
+
+def test_manual_work_in_repair_order():
+    from types import SimpleNamespace
+    import xlrd
+    from sbis import catalog, lines, document
+
+    data = catalog('0058')
+    manual = ['manual', 'Ремонт кронштейна', 2, '0,75', '001-К']
+    groups = lines(data, 2026, [['work', 0, 1, 1, 'A'], manual], '3000')
+    car = SimpleNamespace(models='Тест', vin='VIN', bort='123', year=2020, gos_number='', mileage=0)
+    day = date(2026, 12, 29)
+    content = document('Ремонтный заказ', car, 'ТС123', '0058', day, day, day, 'Ремонт', groups)
+    sheet = xlrd.open_workbook(file_contents=content).sheet_by_index(0)
+    assert sheet.row_values(22)[2:4] == ['001-К', 'Ремонт кронштейна']
+    assert sheet.row_values(22)[9:13] == [2, 3000, 0.75, 4500]
+    assert sheet.cell_value(35, 12) == 7500
+    for index, invalid in [(1, '  '), (3, 0), (4, '')]:
+        row = manual.copy()
+        row[index] = invalid
+        with pytest.raises(ValueError):
+            lines(data, 2026, [row])
+
+
+def test_manual_catalog_roundtrip(body_page, monkeypatch, tmp_path):
+    import json
+    mod, body, client, ids, token = body_page
+    monkeypatch.setattr(mod.application, 'instance_path', str(tmp_path))
+    repair = mod.db.session.get(body.BodyRepair, ids[3])
+    repair.work_order = 'ТС123'
+    repair.note = ''
+    mod.db.session.add(mod.Car(bort=repair.bort, location=repair.park, vin='TESTVIN'))
+    mod.db.session.commit()
+    url = f'/body-repair/{repair.id}/sbis/documents?contract=0058'
+    item = ['manual', 'Ремонт кронштейна', 1, '0,75', '001-К']
+    form = dict(csrf_token=token, entries=json.dumps([item]), action='save_work')
+    saved = client.post(url, data=form).get_json()['manual']
+    assert saved == [['Ремонт кронштейна', '001-К', 'Своя работа', 0.75]]
+    assert client.get(url+'&catalog=1').get_json()['manual'] == saved
+    assert client.get(url.replace('0058','0142')+'&catalog=1').get_json()['manual'] == []
+    item[1] = 'ремонт  КРОНШТЕЙНА'
+    item[3] = '1.25'
+    form.update(action='download', entries=json.dumps([item, ['manual','Правка панели',1,2,'002']]),
+                start='2026-12-23', end='2026-12-24', agreed='2026-12-23', reason='Ремонт')
+    assert client.post(url, data=form).status_code == 200
+    assert client.post(url, data=form).status_code == 200
+    assert client.get(url+'&catalog=1').get_json()['manual'] == [
+        ['Правка панели','002','Своя работа',2], ['Ремонт кронштейна','001-К','Своя работа',1.25]]
+    edited = ['manual', 'Ремонт крепления', 1, '1.50', '003-А']
+    form.update(action='save_work', original=json.dumps(saved[0][:2]), entries=json.dumps([edited]))
+    response = client.post(url, data=form)
+    assert response.get_json()['manual'] == [
+        ['Правка панели','002','Своя работа',2], ['Ремонт крепления','003-А','Своя работа',1.5]]
+    assert client.post(url, data=form).status_code == 409
+    form.update(original=json.dumps(['Правка панели','002']))
+    assert client.post(url, data=form).status_code == 409
+    assert client.get(url+'&catalog=1').get_json()['manual'] == response.get_json()['manual']
+
+
+def test_catalog_work_replaces_legacy_copy(app_ctx, tmp_path, monkeypatch):
+    import sqlite3
+    from sbis import catalog, catalog_view, manual_catalog
+
+    monkeypatch.setattr(app_ctx.application, 'instance_path', str(tmp_path))
+    name = 'Снять и установить откидной лоток перегородки'
+    data = catalog('0058')
+    idx = next(i for i, row in enumerate(data['work']) if row[0] == name)
+    with sqlite3.connect(tmp_path / 'sbis_work.sqlite3') as db:
+        db.execute('CREATE TABLE manual_work(contract,name_key,code_key,name,code,hours,PRIMARY KEY(contract,name_key,code_key))')
+        db.execute('INSERT INTO manual_work VALUES (?,?,?,?,?,?)',
+                   ('0058', name.casefold(), 'п78-007', name, 'П78-007', '0.03'))
+    view = catalog_view(data)
+    assert not view['manual']
+    assert view['work'][idx][1] == 'П78-007'
+    for code in ('П78-008', 'П78-009'):
+        manual_catalog('0058', [['manual', 'Новое название', 1, '0.5', code]], source=idx)
+    view = catalog_view(data)
+    assert not view['manual'] and len(view['overrides']) == 1
+    assert view['work'][idx] == ['Новое название', 'П78-009', data['work'][idx][2], 0.5]
+    assert catalog_view(catalog('0142'))['work'][idx][0] == name
+
+
+@pytest.mark.parametrize('signature,action,expected', [
+    ('Нет', 'На выполнение', 201),
+    ('Да', 'На выполнение', 502),
+    ('Нет', 'Подписать и отправить', 502),
+])
+def test_saby_execute(body_page, monkeypatch, tmp_path, signature, action, expected):
+    import json
+    from unittest.mock import Mock
+    import saby_api
+
+    mod, body, client, ids, token = body_page
+    repair = mod.db.session.get(body.BodyRepair, ids[3])
+    repair.work_order = 'ТС00579235'
+    repair.note = 'МГТ0058'
+    mod.db.session.add(mod.Car(bort=repair.bort, location=repair.park, vin='TESTVIN'))
+    mod.db.session.commit()
+    monkeypatch.setattr(mod.application, 'instance_path', str(tmp_path))
+    monkeypatch.setenv('SABY_ACCESS_TOKEN', 'test-only')
+    doc = {'Идентификатор': 'doc-id', 'Номер': '123'}
+    stage = {'Идентификатор': 'stage-id', 'Действие': [
+        {'Название': action, 'ТребуетПодписания': signature}]}
+
+    def respond(url, json, **kwargs):
+        result = dict(doc)
+        if json['method'] == 'СБИС.ЗаписатьДокумент':
+            doc.update(json['params']['Документ'])
+        elif json['method'] == 'СБИС.ПрочитатьДокумент':
+            result['Этап'] = [stage]
+        response = Mock(status_code=200)
+        response.json.return_value = {'result': result}
+        return response
+
+    post = Mock(side_effect=respond)
+    monkeypatch.setattr(saby_api.requests, 'post', post)
+    url = f'/body-repair/{repair.id}/sbis/documents'
+    html = client.get(url).get_data(as_text=True)
+    assert 'Отправить в СБИС' in html and 'comment-preview' not in html
+    form = dict(action='saby_execute', order=repair.work_order, csrf_token=token,
+                start='2026-12-23', agreed='2026-12-23', end='2026-12-24',
+                reason='Ремонт', entries=json.dumps([['work', 0, 1, 1, 'A']]))
+    response = client.post(url, data=form)
+    assert response.status_code == expected
+    mod.db.session.expire_all()
+    assert mod.db.session.get(body.BodyRepair, ids[3]).sbis is (expected == 201)
+    if expected == 201:
+        target = response.get_json()['redirect_url']
+        assert target == '/body-repair?tab=ready'
+        ready = client.get(target).get_data(as_text=True)
+        assert re.search(r'name="sbis" value="1"\s+checked\s+aria-label="СБИС по борту 164003"', ready)
+    else:
+        assert 'redirect_url' not in response.get_json()
+    assert client.post(url, data=form).status_code == 409
+    calls = [call.kwargs['json'] for call in post.call_args_list]
+    assert [c['method'] for c in calls[:2]] == ['СБИС.ЗаписатьДокумент','СБИС.ПрочитатьДокумент']
+    if expected == 201:
+        assert len(calls) == 3 and calls[2]['method'] == 'СБИС.ВыполнитьДействие'
+        assert calls[2]['params']['Документ'] == {'Идентификатор':'doc-id',
+            'Этап':{'Идентификатор':'stage-id', 'Действие':[{'Название':'На выполнение'}]}}
+    else:
+        assert len(calls) == 2
+
+
+def test_part_edit_roundtrip(body_page, monkeypatch, tmp_path):
+    import json
+    import xlrd
+    from io import BytesIO
+    from zipfile import ZipFile
+    mod, body, client, ids, token = body_page
+    monkeypatch.setattr(mod.application, 'instance_path', str(tmp_path))
+    repair = mod.db.session.get(body.BodyRepair, ids[3])
+    repair.work_order = 'ТС123'
+    repair.note = ''
+    mod.db.session.add(mod.Car(bort=repair.bort, location=repair.park, vin='TESTVIN'))
+    mod.db.session.commit()
+    url = f'/body-repair/{repair.id}/sbis/documents?contract=0058'
+    original = client.get(url+'&catalog=1').get_json()['part']
+    other = client.get(url.replace('0058','0142')+'&catalog=1').get_json()['part'][0]
+    form = dict(csrf_token=token, action='save_part', start='2026-12-23')
+    for price in ('12,50','15.25'):
+        details = dict(name='Тестовая деталь', unit='кг', price=price)
+        form['entries'] = json.dumps([['part',0,2,details,'001-А']])
+        assert client.post(url, data=form).status_code == 200
+    updated = client.get(url+'&catalog=1').get_json()['part']
+    assert len(updated) == len(original)
+    assert updated[0] == ['Тестовая деталь','001-А','кг',15.25,*original[0][4:]]
+    assert updated[1:] == original[1:]
+    assert client.get(url.replace('0058','0142')+'&catalog=1').get_json()['part'][0] == other
+    form.update(action='download', reason='Замена', end='2026-12-24', agreed='2026-12-23')
+    with ZipFile(BytesIO(client.post(url, data=form).data)) as archive:
+        sheet = xlrd.open_workbook(file_contents=archive.read('Ремонтный заказ_ТС123.xls')).sheet_by_index(0)
+        assert sheet.row_values(30)[2:4] == ['001-А','Тестовая деталь']
+        assert sheet.row_values(30)[9:13] == [2,'кг','15,25',30.50]
+
+
+def test_resume_existing_saby_document(body_page, monkeypatch, tmp_path):
+    import sqlite3
+    from unittest.mock import Mock
+    import saby_api
+
+    mod, body, client, ids, token = body_page
+    repair = mod.db.session.get(body.BodyRepair, ids[3])
+    repair.work_order = 'ТС00579235'
+    repair.note = 'МГТ0058'
+    mod.db.session.add(mod.Car(bort=repair.bort, location=repair.park, vin='TESTVIN'))
+    mod.db.session.commit()
+    monkeypatch.setattr(mod.application, 'instance_path', str(tmp_path))
+    monkeypatch.setenv('SABY_ACCESS_TOKEN', 'test-only')
+    with sqlite3.connect(tmp_path/'saby_drafts.sqlite3') as db:
+        db.execute('CREATE TABLE drafts(station,work_order,document_id)')
+        db.execute('INSERT INTO drafts VALUES(?,?,?)', ('Теплый Стан',repair.work_order,'doc-id'))
+    doc = {'Идентификатор':'doc-id','Номер':'1236981',
+           'Состояние':{'Название':'Документ редактируется'},
+           'Примечание':'Ремонтный заказ-наряд ТС00579235 (2457,32 руб.) + акт приема-передачи ТС',
+           'Регламент':{'Название':'Реализация Мосгортранс (Теплый Стан)'},
+           'Контрагент':{'СвЮЛ':{'ИНН':'7705002602'}},
+           'Вложение':[{'Файл':{'Имя':name}} for name in
+                       ['Акт приема_164003.xls','Акт сдачи_164003.xls','Ремонтный заказ_ТС00579235.xls']],
+           'Этап':[{'Идентификатор':'stage-id','Название':'Отправка',
+                    'Действие':[{'Название':'Согласован','ТребуетПодписания':'Нет'}]}]}
+    post = Mock()
+    post.return_value.json.return_value = {'result':doc}
+    monkeypatch.setattr(saby_api.requests,'post',post)
+    url = f'/body-repair/{repair.id}/sbis/documents'
+    assert 'doc-id' in client.get(url).get_data(as_text=True)
+    import json
+    state = {'reason':'Незаконченный ремонт','rows':[{'kind':'work','name':'Замена','code':''}]}
+    save = dict(action='save_draft',order=repair.work_order,csrf_token=token,state=json.dumps(state))
+    assert client.post(url,data=save).get_json() == {'saved':True}
+    assert client.get(url+'?catalog=1').get_json()['draft'] == state
+    assert client.post(url,data=dict(save,order='other')).status_code == 409
+    form = dict(action='saby_resume',order=repair.work_order,document_id='doc-id',csrf_token=token)
+    preview = client.post(url,data=form).get_json()
+    assert preview['transition']=='Согласован'
+    assert post.call_count==1 and not repair.sbis
+    form.update({k:preview[k] for k in ('stage','transition','comment')})
+    assert client.post(url,data=dict(form,stage='outdated')).status_code==502
+    assert client.get(url+'?catalog=1').get_json()['draft'] == state
+    assert client.post(url,data=form).status_code==201
+    mod.db.session.expire_all()
+    assert repair.sbis
+    assert client.get(url+'?catalog=1').get_json()['draft'] is None
+    assert client.post(url,data=save).status_code == 409
+    with sqlite3.connect(tmp_path/'sbis_forms.sqlite3') as db:
+        assert db.execute('SELECT count(*) FROM forms').fetchone()[0] == 0
+    assert client.post(url,data=form).status_code==409
+    assert [c.kwargs['json']['method'] for c in post.call_args_list]==[
+        'СБИС.ПрочитатьДокумент']*3+['СБИС.ВыполнитьДействие']

@@ -198,6 +198,11 @@
                             </div>
                         {% else %}
                             <div class="journal-row-actions">
+                                <a class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1"
+                                   href="{{ url_for('body_sbis', repair_id=repair.id) }}"
+                                   aria-label="Документы СБИС для борта {{ repair.bort }}">
+                                    <i class="bi bi-file-earmark-text" aria-hidden="true"></i> СБИС
+                                </a>
                                 <form method="POST" action="{{ url_for('reopen_body_repair', repair_id=repair.id) }}">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <input type="hidden" name="tab" value="{{ active_tab }}">
@@ -205,7 +210,6 @@
                                             type="submit" title="Вернуть в работу"
                                             aria-label="Вернуть борт {{ repair.bort }} в работу">
                                         <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
-                                        <span>Возврат</span>
                                     </button>
                                 </form>
                             </div>

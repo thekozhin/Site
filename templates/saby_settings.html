@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}Личный аккаунт СБИС{% endblock %}
+{% block body %}
+<section class="container py-4" style="max-width: 640px">
+  <a href="{{ url_for('body_repair', tab='ready') }}">← Готовые кузовные ремонты</a>
+  <h1 class="h3 mt-4">Личный аккаунт СБИС</h1>
+  <p>Подключите Saby для создания черновиков реализации. Пароль передаётся в СБИС при входе. Приложение сохраняет только зашифрованный идентификатор сеанса.</p>
+  {% if connected %}
+  <form method="post" class="alert alert-success d-flex align-items-center justify-content-between">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    Личный сеанс сохранён
+    <button class="btn btn-sm btn-outline-danger" name="action" value="disconnect">Удалить сеанс с компьютера</button>
+  </form>
+  {% endif %}
+  <form method="post" class="card card-body gap-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Логин СБИС<input class="form-control" name="saby_login" required maxlength="254" autocomplete="off"></label>
+    <label>Пароль СБИС<input class="form-control" name="saby_password" type="password" required maxlength="4096" autocomplete="off"></label>
+    <label>Номер аккаунта СБИС<input class="form-control" name="account" maxlength="64" autocomplete="off">
+      <small class="text-muted">Если кабинетов несколько, укажите нужный. Без номера СБИС выберет последний использованный кабинет.</small>
+    </label>
+    <button class="btn btn-primary">{{ 'Войти заново' if connected else 'Войти в СБИС' }}</button>
+  </form>
+</section>
+{% endblock %}

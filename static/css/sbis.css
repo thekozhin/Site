@@ -1,0 +1,52 @@
+.sbis-page { max-width: 1160px; }
+.sbis-panel {
+  border: 1px solid var(--bs-border-color);
+  border-radius: 12px;
+  background: var(--bs-body-bg);
+  padding: clamp(8px, 1vw, 12px);
+  margin-top: 9px;
+  container-type: inline-size;
+}
+.sbis-panel h2 { font-size: 1.08rem; font-weight: 600; }
+.sbis-vehicle, .sbis-columns, .sbis-total { background: var(--bs-tertiary-bg, #f5f7fa); border-radius: 8px; }
+.sbis-vehicle { margin-bottom: 0; padding: 5px 10px; overflow-wrap: anywhere; }
+.sbis-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 17% 80px 90px minmax(125px, 14%) 68px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  font-size: .9rem;
+}
+.sbis-grid > * { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.sbis-columns { margin-top: 6px; color: var(--bs-secondary-color, #526175); font-size: .8rem; font-weight: 600; }
+.sbis-line { border-bottom: 1px solid var(--bs-border-color); }
+.sbis-line:focus-within { background-color: rgba(13,110,253,.045); }
+.sbis-line input[type=number], .sbis-cost, .sbis-price { text-align: right; font-variant-numeric: tabular-nums; }
+.sbis-cost { font-weight: 600; }
+.sbis-price { font-size: .8rem; }
+.sbis-line .sbis-actions { justify-self: end; }
+.sbis-actions .btn { width: 31px; height: 31px; padding: 0; }
+.sbis-actions .btn-outline-primary:disabled { opacity: 1; }
+.sbis-line small { grid-column: 1/-1; text-align: right; }
+.sbis-line small:empty { display: none; }
+.sbis-subtotal { text-align: right; padding-top: 5px; font-size: .9rem; font-weight: 600; }
+.sbis-total { padding: 8px 12px; font-size: 1.1rem; }
+.sbis-page .btn, .sbis-page .form-control { border-radius: 7px; }
+.sbis-page .form-control { min-width: 0; }
+.sbis-name textarea { resize: none; overflow: hidden; line-height: 1.4; }
+.sbis-page .sbis-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }
+@container (max-width: 800px) {
+  .sbis-grid { grid-template-columns: minmax(0,1fr) 72px 85px 120px 68px; }
+  .sbis-name { grid-column: 1/-1; }
+  .sbis-columns .sbis-name { display: none; }
+}
+@container (max-width: 540px) {
+  .sbis-grid { grid-template-columns: minmax(0,1fr) 62px 78px; gap: 5px; padding: 5px 2px; }
+  .sbis-columns { padding: 5px 2px; }
+  .sbis-columns > :nth-child(n+5) { display:none; }
+  .sbis-cost { grid-column: 1/3; text-align: left; }
+  .sbis-cost::before { content: 'Сумма  '; font-weight: 400; }
+  .sbis-line input[type=number] { padding-inline: 4px; }
+  .sbis-price { font-size:.75rem; }
+}

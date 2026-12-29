@@ -1,0 +1,454 @@
+{% extends "base.html" %}
+{% block title %}СБИС · {{ repair.bort }}{% endblock %}
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/sbis.css') }}">
+{% endblock %}
+{% block body %}
+<section class="container py-2 sbis-page">
+<div class="sbis-toolbar">
+<a href="{{ url_for('body_repair', tab='ready') }}">← Готовые кузовные ремонты</a>
+<a class="btn btn-sm btn-outline-primary " href="{{ url_for('saby_settings') }}">Настройки СБИС</a>
+</div>
+<div class="sbis-toolbar"><h1 class="h3 my-2">СБИС · Заказ-наряд {{ repair.work_order or 'не указан' }}</h1><small id="draft-status" class="text-muted" role="status"></small></div>
+{% if not car or not repair.work_order %}
+<div class="alert alert-warning">{% if not car %}Борт {{ repair.bort }} не найден в cars для выбранного парка. {% endif %}{% if not repair.work_order %}Укажите номер заказ-наряда в заявке.{% endif %}</div>
+{% elif not contract %}
+<p>Источник заявки не определён. Выберите контракт.</p>
+{% for code in ['0058','0142'] %}<a class="btn btn-outline-primary" href="?contract={{ code }}">МГТ{{ code }}-26</a> {% endfor %}
+{% else %}
+<p class="sbis-vehicle">МГТ{{ contract }}-26 · Выполнен · {{ car.bort }} · {{ car.models or '—' }} · {{ car.gos_number or '—' }} · VIN {{ car.vin or '—' }} · {{ car.year or '—' }}</p>
+<form method="post" id="sb-form">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="entries">
+<section class="sbis-panel">
+<div class="row g-2">
+{% for name,label in [('start','Дата заказ-наряда / принят'),('agreed','Согласовано заказчиком'),('end','Срок исполнения / сдача')] %}
+<label class="col-md-4">{{ label }}<input class="form-control" type="date" required name="{{ name }}" {% if name=='start' %}min="2026-01-01" max="{{ 2029 if contract=='0058' else 2027 }}-12-31"{% endif %}></label>
+{% endfor %}
+<label class="col-12">Причина обращения<input class="form-control" name="reason" required maxlength="500" value="{{ repair.reason or '' }}"></label>
+</div>
+<div id="rate" class="mt-2 text-primary">Загрузка каталога…</div>
+<div id="rate-editor" class="mt-2" hidden>
+  <label class="d-inline-flex align-items-center gap-2 text-primary flex-wrap">
+    Трудоёмкость ·
+    <input class="form-control form-control-sm text-end" style="width:8rem" name="hourly_rate"
+           inputmode="decimal" autocomplete="off" required disabled aria-label="Цена нормо-часа в рублях">
+    ₽ за нормо-час
+  </label>
+</div>
+{% if contract=='0142' %}<div class="alert alert-warning">В МГТ0142 нет перечня операций. Подсказки и нормы времени взяты из МГТ0058. Проверьте часы в каждой строке. Ставка и материалы — МГТ0142.</div>{% endif %}
+</section>
+{% for kind,label in [('work','Операции'),('part','Запчасти и материалы')] %}
+<section class="sbis-panel">
+<div class="sbis-toolbar mb-2">
+  <h2 class="h5 mb-0">{{ label }}</h2>
+  {% if kind == 'work' %}
+  <button type="button" id="manual-work" class="btn btn-sm btn-outline-primary" disabled>+ Добавить работу вручную</button>
+  {% endif %}
+</div>
+<input class="form-control" type="search" id="{{ kind }}" aria-label="Поиск по разделу {{ label }}" placeholder="Поиск по названию или номеру" autocomplete="off" disabled>
+<div class="list-group overflow-auto" style="max-height:250px" id="{{ kind }}-options"></div>
+<div id="{{ kind }}-list" hidden>
+  <div class="sbis-grid sbis-columns" aria-hidden="true">
+    <span class="sbis-name">{{ 'Наименование работы' if kind=='work' else 'Наименование и ед. изм.' }}</span>
+    <span>№ по каталогу</span><span class="text-end">Кол-во</span>
+    <span class="text-end">{{ 'Норма, ч' if kind=='work' else 'Цена' }}</span>
+    <span class="text-end">Сумма</span><span></span>
+  </div>
+  <div id="{{ kind }}-rows"></div>
+  <div class="sbis-subtotal" id="{{ kind }}-subtotal"></div>
+</div>
+</section>
+{% endfor %}
+<p id="code-hint" class="mt-2 text-muted" role="status" hidden>Для скачивания укажите номер по каталогу в каждой строке.</p>
+<div class="sbis-toolbar sbis-total mt-2">
+  <strong id="sum"></strong>
+  <div class="d-flex flex-wrap gap-2">
+    <button type="submit" id="download" class="btn btn-outline-primary" disabled>Скачать ZIP</button>
+    <button type="button" id="saby" class="btn btn-primary" disabled>Отправить в СБИС</button>
+  </div>
+</div>
+<div id="saby-result" class="mt-2" role="status">{% if not station %}Для парка не настроен регламент.{% elif not saby_enabled %}<a href="{{ url_for('saby_settings') }}">Войдите в СБИС</a> для отправки.{% endif %}</div>
+</form>
+<script>
+(async () => {
+ const el = id => document.getElementById(id);
+ const form = el('sb-form'), fields = form.elements;
+ const url = new URL(location.href);
+ url.searchParams.set('catalog', '1');
+ let data;
+ try {
+   data = await (await fetch(url)).json();
+ } catch {
+   el('rate').textContent = 'Каталог недоступен. Обновите страницу.';
+   return;
+ }
+ const money = x => x.toLocaleString('ru-RU',{style:'currency',currency:'RUB'});
+ const kinds = ['work','part'], rows = [];
+ const normalize = s => s.toLowerCase().replaceAll('ё','е');
+ const index = {};
+ const order={{ repair.work_order|tojson }};
+ const connected={{ (saby_enabled and station is not none)|tojson }};
+ let existingId={{ existing_id|tojson }};
+ let busy=false, created={{ repair.sbis|tojson }};
+ const send=el('saby');
+ let year, rate, restoring=true;
+ function update(){
+   const subtotals={work:0,part:0};
+   let total = 0;
+   for(const row of rows){
+     const price = row.kind==='work' ? rate * row.hours.valueAsNumber : (rate ? row.unitPrice.valueAsNumber : NaN);
+     const cents = Math.round(price * row.qty.valueAsNumber * 100 + 1e-7);
+     row.amount.textContent = Number.isFinite(cents) ? money(cents/100) : '—';
+
+     subtotals[row.kind]+=cents;
+     total += cents;
+   }
+   for(const kind of kinds){
+     const count=el(kind+'-rows').childElementCount;
+     el(kind+'-list').hidden=!count;
+     const subtotal=subtotals[kind];
+     el(kind+'-subtotal').textContent='Позиций: '+count+' · '+(Number.isFinite(subtotal)?money(subtotal/100):'—');
+   }
+   el('sum').textContent = 'Итого с НДС 22% · '+(Number.isFinite(total)?money(total/100):'—');
+   const missingCode = rows.some(row => !row.code.value.trim());
+   el('code-hint').hidden = !missingCode;
+   el('download').disabled = missingCode || rows.some(r => (r.custom && !r.custom.value.trim()) || !r.qty.validity.valid || !(r.hours || r.unitPrice).validity.valid) || !rows.length || !rate || !Number.isFinite(total);
+   send.textContent=created?'Отмечено в СБИС':existingId?'Продолжить в СБИС':'Отправить в СБИС';
+   send.disabled=!connected || busy || created || (!existingId && el('download').disabled);
+ }
+ function resizeName(input){
+   input.style.height='auto';
+   input.style.height=(input.scrollHeight+2)+'px';
+ }
+ window.addEventListener('resize',()=>rows.forEach(r=>{if(r.custom) resizeName(r.custom);}));
+ function add(kind,id,saved=null){
+   const item = data[kind][id], work = kind==='work';
+   const box = document.createElement('div');
+   box.className='sbis-grid sbis-line';
+   const custom=document.createElement('textarea'), name=document.createElement('div');
+   name.className='sbis-name d-flex align-items-center gap-1';
+   custom.setAttribute('aria-label',work?'Наименование работы':'Наименование позиции');
+   Object.assign(custom,{rows:1,placeholder:'Наименование',required:true,maxLength:work?1500:250,
+                         className:'form-control form-control-sm',
+                         value:saved?.[0] ?? item?.[0] ?? el('work').value.trim().slice(0,1500)});
+   custom.oninput=()=>{
+     custom.value=custom.value.replace(/[\r\n]+/g,' ');
+     resizeName(custom);
+     update();
+   };
+   name.append(custom);
+   const unit=work ? null : document.createElement('input');
+   if(unit){
+     Object.assign(unit,{value:item[2],maxLength:20,className:'form-control form-control-sm',placeholder:'Ед.'});
+     unit.setAttribute('aria-label','Единица измерения');
+     unit.style.width='4rem';
+     name.append(unit);
+   }
+   box.append(name);
+   const codeLabel=document.createElement('label'), code=document.createElement('input');
+   code.setAttribute('aria-label','№ по каталогу');
+   Object.assign(code,{type:'text',required:true,autocomplete:'off',maxLength:work?100:200,className:'form-control form-control-sm'});
+   if(!work) code.value=item[1].trim();
+   if(saved) code.value=saved[1];
+   if(work && id!==null && data.overrides[id]) code.value=item[1];
+   code.oninput=update;
+   code.placeholder='Номер';
+   codeLabel.append(code);
+   box.append(codeLabel);
+   function field(label,value){
+     const parent=document.createElement('label'), input=document.createElement('input');
+     input.setAttribute('aria-label',label);
+     Object.assign(input,{type:'number',min:'0.0001',step:'0.0001',max:'99999',required:true,value,className:'form-control form-control-sm'});
+
+     input.oninput=update;
+     parent.append(input);
+     box.append(parent);
+     return input;
+   }
+   const qty=field('Кол-во',1), hours=work ? field('Норма, ч',saved?.[3] ?? item?.[3] ?? '') : null;
+   const amount=document.createElement('span'), remove=document.createElement('button');
+   const unitPrice=work ? null : field('Цена, ₽',item[3+year]);
+   if(unitPrice) Object.assign(unitPrice,{min:'0',max:'999999999.99',step:'0.01'});
+   amount.className='sbis-cost';
+   const row={kind,id,qty,hours,amount,code,custom,unitPrice,unit};
+   rows.push(row);
+   const iconButton='btn btn-sm d-inline-flex align-items-center justify-content-center ';
+   Object.assign(remove,{type:'button',className:iconButton+'btn-outline-danger',title:'Удалить из заказа'});
+   remove.setAttribute('aria-label',remove.title);
+   remove.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3l10 10M13 3L3 13"/></svg>';
+   remove.onclick=()=>{rows.splice(rows.indexOf(row),1); box.remove(); update(); scheduleDraft();};
+   const actions=document.createElement('div');
+   actions.className='sbis-actions d-inline-flex align-items-center gap-1 flex-shrink-0';
+   actions.append(remove);
+   box.append(amount,actions);
+   el(kind+'-list').hidden=false;
+   el(kind+'-rows').append(box);
+   {
+     resizeName(custom);
+     el(kind).value='';
+     el(kind+'-options').replaceChildren();
+     const save=document.createElement('button');
+     row.original=saved ? saved.slice(0,2) : null;
+     const feedback=document.createElement('small');
+     feedback.setAttribute('role','status');
+     save.type='button';
+     save.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 1.5h9.5l3 3v10h-13v-13Z M5 1.5v5h6v-5 M4 14.5V10h8v4.5 M9 3v2"/></svg>';
+     save.className=iconButton+'btn-outline-primary';
+     function state(label,disabled=false){
+       save.title=label;
+       save.setAttribute('aria-label',label);
+       save.disabled=disabled;
+     }
+     function editable(){
+       feedback.textContent='';
+       state(row.original?'Сохранить изменения в каталоге':'Сохранить в каталог');
+     }
+     editable();
+     if(saved && !restoring) state('Работа сохранена в каталоге',true);
+     actions.append(save);
+     box.append(feedback);
+     const inputs=work ? [custom,code,hours] : [custom,code,unit,unitPrice];
+     for(const field of inputs) field.addEventListener('input',editable);
+     save.onclick=async()=>{
+       for(const field of inputs){
+         if(!field.reportValidity() || (field.required && !field.value.trim())){field.focus(); return;}
+       }
+       const body=new FormData();
+       const nameValue=custom.value.trim().replace(/\s+/g,' ');
+       body.set('csrf_token',fields.csrf_token.value);
+       body.set('action',work?'save_work':'save_part');
+       body.set('start',fields.start.value);
+       body.set('original',JSON.stringify(row.original));
+       body.set('source',JSON.stringify(id));
+       body.set('entries',JSON.stringify([work ? ['manual',nameValue,1,hours.value,code.value] : partEntry(row,1)]));
+       state('Сохраняем…',true);
+       feedback.className='text-muted';
+       feedback.textContent='Сохраняем…';
+       inputs.forEach(field=>field.readOnly=true);
+       try {
+         const response=await fetch(location.href,{method:'POST',body,redirect:'error'});
+         if(!response.ok) throw response.status;
+         const result=await response.json();
+         if(!work){
+           data.part[id]=result.part;
+           index.part[id]=normalize(result.part.slice(0,3).join(' '));
+         } else {
+           data.manual=result.manual;
+           data.overrides=result.overrides;
+           for(const [key,entry] of Object.entries(data.overrides)){
+             data.work[key]=entry;
+             index.work[key]=normalize(entry.slice(0,3).join(' '));
+           }
+           row.original=[nameValue,code.value.trim()];
+         }
+         el(kind).oninput();
+
+         state('Сохранено в каталоге',true);
+         feedback.className='text-success';
+         feedback.textContent='Сохранено';
+         scheduleDraft();
+       } catch(error) {
+         state('Повторить сохранение');
+         feedback.className='text-danger';
+         feedback.textContent=error===409?'Запись изменилась или уже существует. Проверьте каталог.':'Не удалось сохранить позицию';
+       } finally {
+         inputs.forEach(field=>field.readOnly=false);
+       }
+     };
+     if(!restoring) (saved ? qty : custom.value ? code : custom).focus();
+   }
+   update();
+   scheduleDraft();
+ }
+ for(const kind of kinds){
+   index[kind]=data[kind].map(item=>normalize(item.slice(0,3).join(' ')));
+   const input=el(kind), options=el(kind+'-options');
+   input.oninput=()=>{
+     options.replaceChildren();
+     if(!input.value.trim() || !rate) return;
+     const tokens=normalize(input.value.trim()).split(/\s+/);
+     if(kind==='work'){
+       for(const saved of data.manual){
+         const text=normalize(saved.slice(0,2).join(' '));
+         if(!tokens.every(token=>text.includes(token))) continue;
+         const button=document.createElement('button');
+         button.type='button';
+         button.className='list-group-item list-group-item-action';
+         button.textContent=saved.slice(0,3).join(' · ')+' · '+saved[3]+' ч';
+         button.onclick=()=>add('work',null,saved);
+         options.append(button);
+         if(options.childElementCount===40) return;
+       }
+     }
+     for(const [id,text] of index[kind].entries()){
+       if(!tokens.every(token=>text.includes(token))) continue;
+       const item=data[kind][id], button=document.createElement('button');
+       button.type='button';
+       button.className='list-group-item list-group-item-action';
+       button.textContent=item.slice(0,3).join(' · ')+' · '+(kind==='work'?item[3]+' ч':money(item[3+year]));
+       button.onclick=()=>{add(kind,id); input.value=''; options.replaceChildren(); if(kind==='part') input.focus();};
+       options.append(button);
+       if(options.childElementCount===40) break;
+     }
+     if(!options.childElementCount) options.textContent='Совпадений нет';
+   };
+ }
+ el('manual-work').onclick=()=>add('work',null);
+ const rateInput=fields.hourly_rate;
+ function changeRate(){
+   const value=rateInput.value.replace(/\s/g,'').replace(',','.');
+   rate=/^\d{1,7}(\.\d{1,2})?$/.test(value) ? Number(value) : 0;
+   rateInput.setCustomValidity(rate ? '' : 'Укажите положительную ставку с точностью до копеек');
+   el('manual-work').disabled=!rate;
+   for(const kind of kinds){el(kind).disabled=!rate; el(kind).oninput();}
+   update();
+ }
+ rateInput.oninput=changeRate;
+ function dates(){
+   fields.end.min=[fields.start.value,fields.agreed.value].sort().pop();
+   const nextYear=Number(fields.start.value.slice(0,4))-2026;
+   if(year===nextYear) return;
+   year=nextYear;
+   for(const r of rows){
+     if(r.unitPrice){
+       r.unitPrice.value=data.part[r.id][3+year] ?? '';
+       r.unitPrice.dispatchEvent(new Event('input'));
+     }
+   }
+   const standard=data.rate[year];
+   el('rate').hidden=!!standard;
+   el('rate').textContent='Укажите дату заказ-наряда в пределах действия каталога';
+   el('rate-editor').hidden=rateInput.disabled=!standard;
+   rateInput.value=standard ? standard.toLocaleString('ru-RU',{minimumFractionDigits:2}) : '';
+   changeRate();
+ }
+ fields.start.oninput=fields.agreed.oninput=dates;
+ const draftStatus=el('draft-status');
+ const draftFields=['start','agreed','end','reason','hourly_rate'];
+ let timer, pending=false, saving=false;
+ function scheduleDraft(){
+   if(restoring || created) return;
+   pending=true;
+   draftStatus.textContent='Сохраняем…';
+   clearTimeout(timer);
+   timer=setTimeout(saveDraft,350);
+ }
+ async function saveDraft(leaving=false){
+   if(!pending || created || (saving && !leaving)) return;
+   clearTimeout(timer);
+   const state=Object.fromEntries(draftFields.map(k=>[k,fields[k].value]));
+   state.rows=rows.map(r=>({kind:r.kind,id:r.id,name:r.custom.value,code:r.code.value,
+     qty:r.qty.value,value:(r.hours || r.unitPrice).value,unit:r.unit?.value,original:r.original}));
+   const body=new FormData();
+   body.set('csrf_token',fields.csrf_token.value);
+   body.set('action','save_draft');
+   body.set('order',order);
+   body.set('state',JSON.stringify(state));
+   pending=false;
+   saving=true;
+   try {
+     const response=await fetch(location.href,{method:'POST',body,redirect:'error',keepalive:leaving});
+     if(!response.ok || !(await response.json()).saved) throw new Error();
+     draftStatus.textContent='Черновик сохранён';
+   } catch {
+     draftStatus.textContent='Не удалось сохранить черновик';
+   } finally {
+     saving=false;
+     if(pending) scheduleDraft();
+   }
+ }
+ const draft=data.draft;
+ if(draft){
+   for(const k of draftFields) fields[k].value=draft[k] ?? '';
+ }
+ dates();
+ if(draft){
+   rateInput.value=draft.hourly_rate;
+   changeRate();
+   for(const line of draft.rows){
+     const saved=line.original ? [...line.original,'',line.value] : null;
+     add(line.kind,line.id,saved);
+     const r=rows.at(-1);
+     r.custom.value=line.name;
+     r.code.value=line.code;
+     r.qty.value=line.qty;
+     (r.hours || r.unitPrice).value=line.value;
+     if(r.unit) r.unit.value=line.unit;
+     resizeName(r.custom);
+     if(saved && (line.name!==saved[0] || line.code!==saved[1])) r.code.dispatchEvent(new Event('input'));
+   }
+   update();
+   draftStatus.textContent='Черновик восстановлен';
+ }
+ restoring=false;
+ form.addEventListener('input',event=>{
+   if(event.target.type!=='search') scheduleDraft();
+ });
+ window.addEventListener('pagehide',()=>saveDraft(true));
+ document.addEventListener('visibilitychange',()=>{
+   if(document.hidden) saveDraft(true);
+ });
+ function partEntry(r,qty){
+   return ['part',r.id,qty,{name:r.custom.value.trim(),unit:r.unit.value.trim(),price:r.unitPrice.value},r.code.value];
+ }
+ function serialize(){
+   fields.namedItem('entries').value=JSON.stringify(rows.map(r=>r.kind==='part' ? partEntry(r,r.qty.value) : [
+     r.original || r.id!==null ? 'saved' : 'manual',r.custom.value.trim(),r.qty.value,r.hours.value,r.code.value
+   ]));
+ }
+ form.onsubmit=serialize;
+ send.onclick=async()=>{
+   if(busy || created || (!existingId && !form.reportValidity())) return;
+   const status=el('saby-result');
+   async function submit(preview){
+     const body=new FormData();
+     if(existingId){
+       body.set('action','saby_resume');
+       body.set('document_id',existingId);
+       body.set('csrf_token',fields.csrf_token.value);
+       if(preview){
+         for(const field of ['stage','transition','comment']) body.set(field,preview[field]);
+       }
+     } else {
+       serialize();
+       for(const [key,value] of new FormData(form)) body.set(key,value);
+       body.set('action','saby_execute');
+     }
+     body.set('order',order);
+     const response=await fetch(location.href,{method:'POST',body,redirect:'error'});
+     const result=await response.json();
+     if(result.document_id) existingId=result.document_id;
+     if(response.status===201 && result.redirect_url){
+       created=true;
+       window.location.assign(result.redirect_url);
+       return;
+     }
+     if(response.ok && result.stage && !preview){
+       if(!window.confirm(result.message)){
+         status.textContent='Действие не выполнено. Документ сохранён в СБИС.';
+         return;
+       }
+       status.textContent='Передаём документ на выполнение…';
+       return submit(result);
+     }
+     status.textContent=result.message;
+   }
+   busy=true;
+   update();
+   await saveDraft();
+   status.textContent=existingId?'Проверяем этап документа…':'Загружаем три файла в СБИС…';
+   try {
+     await submit();
+   } catch {
+     status.textContent='Нет подтверждения. Проверьте реализацию в Saby.';
+   } finally {
+     busy=false;
+     update();
+   }
+ };
+})();
+</script>
+{% endif %}
+</section>
+{% endblock %}

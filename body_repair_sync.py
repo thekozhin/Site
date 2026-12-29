@@ -15,6 +15,7 @@ from flask_login import current_user
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import SQLAlchemyError
 
 # Do not start the application's other scheduled jobs when this file is run manually.
 if __name__ == '__main__':
@@ -169,6 +170,54 @@ def ensure_body_repair_table():
     _body_repair_schema_ready = True
 
 def register_body_repair_routes(application):
+    @application.route('/settings/saby', methods=['GET', 'POST'])
+    def saby_settings():
+        if not current_user.is_authenticated:
+            return redirect(url_for('login'))
+        from saby_api import settings
+        return settings()
+
+
+    @application.route('/body-repair/<int:repair_id>/sbis/documents', methods=['GET', 'POST'])
+    def body_sbis(repair_id):
+        if not current_user.is_authenticated:
+            return redirect(url_for('login'))
+        park = session.get('selected_park')
+        if not park or park not in session.get('available_parks', []):
+            abort(403)
+        ensure_body_repair_table()
+        repair = BodyRepair.query.filter_by(id=repair_id, park=park, is_completed=True).first_or_404()
+        car = Car.query.filter_by(bort=repair.bort, location=park).first()
+        from sbis import export
+        from app import PARK_NAME as stations
+        result = export(repair, car, stations.get(park))
+        if request.method != 'POST' or request.form.get('action') not in ('saby_execute', 'saby_resume'):
+            return result
+        payload, status = result
+        if status != 201:
+            return result
+        try:
+            marked = BodyRepair.query.filter_by(
+                id=repair_id, park=park, is_completed=True, work_order=request.form['order']
+            ).update({BodyRepair.sbis: True}, synchronize_session=False)
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            application.logger.exception('Не удалось сохранить отметку СБИС для ремонта %s', repair_id)
+            marked = False
+        if not marked:
+            payload['message'] += ' Не удалось поставить отметку СБИС. Проверьте заявку вручную.'
+            return payload, 409
+        from sbis_drafts import draft, draft_key
+        import sqlite3
+        try:
+            for code in ('0058', '0142'):
+                draft(draft_key(current_user.get_id(), repair, code), clear=True)
+        except sqlite3.Error:
+            application.logger.warning('Не удалось очистить черновик СБИС %s', repair_id)
+        flash(payload['message'], 'success')
+        return dict(payload, redirect_url=url_for('body_repair', tab='ready')), status
+
     @application.route('/body-repair')
     def body_repair():
         if not current_user.is_authenticated:

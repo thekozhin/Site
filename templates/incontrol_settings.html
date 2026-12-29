@@ -2,6 +2,7 @@
 {% block title %}Личный аккаунт InControl{% endblock %}
 {% block body %}
 <div class="container py-4" style="max-width: 680px;">
+  <a href="{{ url_for('saby_settings') }}" class="btn btn-outline-primary mb-3">Личный аккаунт СБИС</a>
   <h1 class="h3 mb-3">Личный аккаунт InControl</h1>
   {% if settings_error %}<div class="alert alert-danger" role="alert">{{ settings_error }}</div>{% endif %}
   <form method="post" class="card card-body gap-3">
