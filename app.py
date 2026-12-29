@@ -2590,7 +2590,7 @@ def complete_task(task_id):
                     f'парк={task.park}, автор={current_user.username})'
                 )
                 flash(
-                    'Дата и время начала работ не могут быть позже текущего времени.',
+                    'Дата и время начала работ не могут быть в будущем.',
                     'error'
                 )
                 return render_template(
