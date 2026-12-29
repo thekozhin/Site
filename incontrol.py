@@ -481,8 +481,9 @@ class IncontrolClient:
             return False
         probe = self._open_page(org_id, offset + 1, size)
         rows = probe.get('results')
+        # InControl сообщает в page_size фактическое число строк последней страницы.
         if (probe.get('next', True) not in (None, False, '') or
-                probe.get('page_size', size) != size or not isinstance(rows, list) or
+                probe.get('page_size', count) != count or not isinstance(rows, list) or
                 len(rows) != count or [task.get('id') for task in rows] != expected):
             return False
         logging.getLogger('app').info(

@@ -36,6 +36,7 @@ def test_full_boundary_with_filtered_last_record(total, probe):
         if start >= total:
             raise IncontrolError('Not found', 404)
         data = page(start + 1, min(size, total - start), start + size <= total)
+        data['page_size'] = len(data['results'])
         if start + size >= total:
             data['results'][-1]['stage'] = 'completed'
         return data
@@ -48,6 +49,7 @@ def test_full_boundary_with_filtered_last_record(total, probe):
 
 @pytest.mark.parametrize('probe', [
     page(101, 1, None), page(100, 1, True), page(100, 0, None), page(100, 2, None),
+    dict(page(100, 1, None), page_size=2),
     {'results': [task(100)]}, IncontrolError('404', 404), IncontrolError('timeout', 503),
 ])
 def test_unconfirmed_end_never_returns_partial_list(probe):
