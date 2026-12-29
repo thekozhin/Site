@@ -50,7 +50,9 @@ window.InlineIncontrolController = class InlineIncontrolController extends Compl
                 headers:{Accept:'application/json', 'X-CSRFToken':this.form.elements.csrf_token.value}});
             if (response.redirected || !response.headers.get('content-type')?.includes('application/json')) {
                 const html = new DOMParser().parseFromString(await response.text(), 'text/html');
-                const text = [...html.querySelectorAll('.toast-body,.alert')].map(e => e.textContent.trim()).filter(Boolean).join(' ');
+                const text = html.querySelector('.toast.text-bg-danger .toast-body')?.textContent.trim()
+                    || html.querySelector('.toast-body')?.textContent.trim()
+                    || html.querySelector('.alert:not([hidden])')?.textContent.trim();
                 const error=new Error(text || 'Сервер не подтвердил запуск. Проверьте данные и вход в систему.');
                 error.isFormValidation=!response.redirected && response.status===200;throw error;
             }
@@ -75,7 +77,14 @@ window.InlineIncontrolController = class InlineIncontrolController extends Compl
             history.replaceState(null, '', url);
             await this.poll();
         } catch (e) {
-            if (e.isFormValidation || [400,409,422].includes(e.status)) {this.setBusy(false);this.plan.update();}
+            if (e.isFormValidation) {
+                this.setBusy(false);
+                this.plan.update();
+                this.panel.hidden = true;
+                this.showFlash(e.message);
+                return;
+            }
+            if ([400,409,422].includes(e.status)) {this.setBusy(false);this.plan.update();}
             this.fail(e);
         }
     }
