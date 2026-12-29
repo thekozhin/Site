@@ -288,12 +288,17 @@
                     onTaskClick('.tag-option', function () {
                             const taskId = this.getAttribute('data-task-id');
                             const tag = this.getAttribute('data-tag');
+                            const fromOtk = this.dataset.fromOtk || '0';
+                            if (fromOtk === '1' && !window.confirm(
+                                'Снять заявку с ОТК? Документ ОТК станет недоступен. Выполненные работы сохранятся.'
+                            )) return;
                             const form = document.getElementById('ozchForm');
                             const ozchModal = new bootstrap.Modal(document.getElementById('ozchModal'));
 
                             if (tag === 'ozch') {
                                 // Устанавливаем task_id в скрытое поле
                                 document.getElementById('ozchTaskId').value = taskId;
+                                form.dataset.fromOtk = fromOtk;
                                 ozchModal.show();
                             } else {
                                 // Отправляем форму напрямую с параметрами сортировки
@@ -306,6 +311,16 @@
                                 tagInput.name = 'tag';
                                 tagInput.value = tag;
                                 tempForm.appendChild(tagInput);
+                                for (const [name, value] of Object.entries({
+                                    from_otk: fromOtk,
+                                    csrf_token: document.querySelector('meta[name="csrf-token"]').content
+                                })) {
+                                    const field = document.createElement('input');
+                                    field.type = 'hidden';
+                                    field.name = name;
+                                    field.value = value;
+                                    tempForm.appendChild(field);
+                                }
 
                                 // ИСПРАВЛЕНИЕ: Берем текущие значения из параметров URL, чтобы не терять их
                                 const urlParams = new URLSearchParams(window.location.search);
@@ -348,6 +363,7 @@
                             },
                             body: new URLSearchParams({
                                 'tag': 'ozch',
+                                'from_otk': form.dataset.fromOtk,
                                 'ozch_details': ozchDetails,
                                 'sort_by': '{{ session.get('sort_by', 'board_number') }}',
                                 'order': '{{ session.get('order', 'asc') }}'

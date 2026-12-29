@@ -1493,10 +1493,13 @@ def edit_description(task_id):
 
 
 @application.route('/update_tag/<int:task_id>', methods=['POST'])
-@csrf.exempt
+@login_required
 def update_tag(task_id):
     """Меняет метку ремонта в заявке и связанных записях Elcar1440, сохраняя сортировку списка."""
-    task = Task.query.get_or_404(task_id)
+    task = completion_checks._task_for_user(task_id, lock=True)
+    awaiting_otk = task.park == 'Нагатино' and task.otk is not None
+    if task.status != 'in_repair' or awaiting_otk != (request.form.get('from_otk') == '1'):
+        abort(409, 'Статус заявки изменился. Обновите список.')
     new_tag = request.form.get('tag')
     ozch_details = request.form.get('ozch_details', '').strip()
 
@@ -1510,6 +1513,9 @@ def update_tag(task_id):
 
     if new_tag == 'success' and current_user.is_workshop_master:
         abort(400, 'Для статуса «Готов» опишите выполненные работы.')
+
+    if awaiting_otk:
+        task.otk = None
 
     # --- OZCH логика ---
     if new_tag == 'ozch' and ozch_details:
@@ -1525,7 +1531,7 @@ def update_tag(task_id):
 
     # --- обновляем tag у Elcar1440 ---
     Elcar1440.query.filter(
-        Elcar1440.board == task.board_number
+        Elcar1440.board == task.board_number, Elcar1440.park == task.park
     ).update(
         {"tag": new_tag},
         synchronize_session=False

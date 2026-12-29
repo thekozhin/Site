@@ -146,31 +146,29 @@
                                         </ul>
                                     </div>
 
-                                    {% if awaiting_otk %}
-                                    <div class="repair-status">
-                                        <a class="btn btn-sm tag-pill tag-otk btn-task-action"
-                                           title="Скачать документ ОТК" aria-label="В ОТК — скачать документ"
-                                           href="{{ url_for('otk_document', task_id=task.id) }}">
-                                            В ОТК <i class="bi bi-download" aria-hidden="true"></i>
-                                        </a>
-                                    </div>
-                                    {% else %}
                                     <div class="dropdown repair-status">
-                                        <button class="btn btn-sm tag-pill tag-{{ task.tag }} dropdown-toggle btn-task-action"
+                                        <button class="btn btn-sm tag-pill tag-{{ 'otk' if awaiting_otk else task.tag }} dropdown-toggle btn-task-action"
                                                 type="button"
                                                 id="tagDropdown{{ task.id }}" data-bs-toggle="dropdown"
                                                 aria-expanded="false">
-                                            {{ TAG_CHOICES[task.tag] }}
+                                            {{ 'В ОТК' if awaiting_otk else TAG_CHOICES[task.tag] }}
                                         </button>
                                         <ul class="dropdown-menu repair-status-menu" aria-labelledby="tagDropdown{{ task.id }}">
-                                            {% for value, label in TAG_CHOICES.items() %}
+                                            {% if awaiting_otk %}
+                                                <li><a class="dropdown-item" href="{{ url_for('otk_document', task_id=task.id) }}">
+                                                    <i class="bi bi-download me-1" aria-hidden="true"></i> Скачать документ ОТК
+                                                </a></li>
+                                                <li><hr class="dropdown-divider"></li>
+                                            {% endif %}
+                                            {% for value, label in TAG_CHOICES.items() if not (awaiting_otk and current_user.is_workshop_master and value == 'success') %}
                                                 <li>
                                                     {% set needs_note = value == 'success' and current_user.is_workshop_master %}
                                                     <button class="dropdown-item{% if not needs_note %} tag-option{% endif %}"
                                                             {% if needs_note %}{{ repair_note_attrs(task) }}{% endif %}
                                                             data-task-id="{{ task.id }}"
+                                                            {% if awaiting_otk %}data-from-otk="1"{% endif %}
                                                             data-tag="{{ value }}"
-                                                            aria-pressed="{{ 'true' if task.tag == value else 'false' }}"
+                                                            aria-pressed="{{ 'true' if not awaiting_otk and task.tag == value else 'false' }}"
                                                             type="button">
                                                         <span class="repair-status-dot tag-{{ value }}" aria-hidden="true"></span>
                                                         {{ label }}
@@ -180,7 +178,6 @@
                                         </ul>
                                     </div>
 
-                                    {% endif %}
                                     {% if task.created_at %}
                                         {% set submitted_day = format_datetime(task.created_at, '%Y-%m-%d') %}
                                         <time class="repair-date" datetime="{{ task.created_at.isoformat() }}"
