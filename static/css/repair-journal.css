@@ -12,6 +12,14 @@
 }
 
 @media screen {
+    .setrans-design .site-header::before {
+        content: "";
+        display: block;
+        height: 24px;
+        background: url("../img/garland.svg") center top / 360px 24px repeat-x;
+        pointer-events: none;
+    }
+
     body.setrans-design {
         background:
             url("../img/winter-forest.svg") center bottom repeat-x fixed,

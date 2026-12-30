@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 24">
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .light { animation: glow 3.6s ease-in-out infinite; }
+      .light:nth-child(even) { animation-duration: 4.4s; }
+      @keyframes glow {
+        0%, 100% { opacity: .45; }
+        45%, 55% { opacity: 1; }
+      }
+    }
+  </style>
+  <defs>
+    <radialGradient id="halo">
+      <stop stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="fade">
+      <circle cy="7" r="11" fill="url(#halo)"/>
+    </mask>
+    <g id="bulb">
+      <circle cy="7" r="11" fill="currentColor" opacity=".65" mask="url(#fade)"/>
+      <rect x="-2.3" y="-.5" width="4.6" height="4" rx="1" fill="#244958"/>
+      <ellipse cy="7" rx="3.6" ry="5" fill="currentColor"/>
+      <ellipse cx="-1" cy="6" rx="1" ry="2.2" fill="white" opacity=".8"/>
+    </g>
+  </defs>
+  <path d="M0 1Q90 16 180 1Q270 16 360 1" fill="none" stroke="#345664" stroke-width="1.4"/>
+  <g>
+    <use class="light" href="#bulb" transform="translate(18 3.7) rotate(14)" color="#ff3655"/>
+    <use class="light" href="#bulb" transform="translate(54 7.3) rotate(-8)" color="#ffb000" style="animation-delay:-2s"/>
+    <use class="light" href="#bulb" transform="translate(90 8.5) rotate(5)" color="#00be90" style="animation-delay:-1s"/>
+    <use class="light" href="#bulb" transform="translate(126 7.3) rotate(-12)" color="#268aff" style="animation-delay:-3s"/>
+    <use class="light" href="#bulb" transform="translate(162 3.7) rotate(-6)" color="#b459ff" style="animation-delay:-1.6s"/>
+    <use class="light" href="#bulb" transform="translate(198 3.7) rotate(12)" color="#ffb000" style="animation-delay:-.3s"/>
+    <use class="light" href="#bulb" transform="translate(234 7.3) rotate(4)" color="#ff3655" style="animation-delay:-2.7s"/>
+    <use class="light" href="#bulb" transform="translate(270 8.5) rotate(-7)" color="#268aff" style="animation-delay:-1.3s"/>
+    <use class="light" href="#bulb" transform="translate(306 7.3) rotate(9)" color="#00be90" style="animation-delay:-.5s"/>
+    <use class="light" href="#bulb" transform="translate(342 3.7) rotate(-14)" color="#b459ff" style="animation-delay:-2.4s"/>
+  </g>
+</svg>
