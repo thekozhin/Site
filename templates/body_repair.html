@@ -179,7 +179,7 @@
                     </td>
                     {{ date_cell(repair.started_at) }}
                     {% endif %}
-                    <td class="journal-secondary" title="{{ repair.note or '' }}">{{ repair.note or '—' }}</td>
+                    <td class="journal-secondary" title="{{ repair.note or '' }}"><span>{{ repair.note or '—' }}</span></td>
                     {% if show_repair_type %}
                     <td>{{ repair_types.get(repair.repair_type, '—') }}</td>
                     {% endif %}
