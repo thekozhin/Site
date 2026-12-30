@@ -32,7 +32,7 @@
         left: 4vw;
         width: clamp(164px, 22vw, 290px);
         aspect-ratio: 390 / 120;
-        background: url("../img/frost-sleigh.svg") center / contain no-repeat;
+        background: url("../img/frost-sleigh.svg?v=2") center / contain no-repeat;
     }
 
     .repair-sleigh {
@@ -47,7 +47,26 @@
         display: block;
         width: min(100%, 150px);
         aspect-ratio: 390 / 120;
-        background: url("../img/frost-sleigh.svg") center / contain no-repeat;
+        background: url("../img/frost-sleigh.svg?v=2") center / contain no-repeat;
+    }
+
+    .repair-page-heading .repair-tools .btn {
+        position: relative;
+    }
+
+    .repair-page-heading .repair-tools .btn::before {
+        content: "";
+        position: absolute;
+        inset: -9px 1px auto;
+        height: 16px;
+        background: url("../img/button-snow.svg") center / 100% 100% no-repeat;
+        pointer-events: none;
+    }
+
+    .repair-page-heading .repair-tools .btn:last-child::before {
+        transform: scaleX(-1);
+        height: 14px;
+        top: -8px;
     }
 
     .winter-scene::before {
