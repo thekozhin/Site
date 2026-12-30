@@ -410,7 +410,7 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .body-journal-table thead th { position: sticky; top: 0; z-index: 2; }
 .body-journal-table .journal-row-actions { gap: .25rem; }
 .body-journal-table .btn { padding-inline: .35rem; }
-.repair-status {
+.body-repair-status {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -421,12 +421,12 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
     color: var(--journal-muted);
     font-size: 1rem;
 }
-.repair-status[data-status="in_work"] { color: var(--journal-blue); }
-.repair-status[data-status="approval_mgt"] { color: #7041a1; }
-.repair-status[data-status="waiting_parts"] { color: #995600; }
-.repair-status .bi-chevron-down { font-size: .65rem; }
-.repair-status:focus-within { outline: 2px solid var(--journal-blue); }
-.repair-status select {
+.body-repair-status[data-status="in_work"] { color: var(--journal-blue); }
+.body-repair-status[data-status="approval_mgt"] { color: #7041a1; }
+.body-repair-status[data-status="waiting_parts"] { color: #995600; }
+.body-repair-status .bi-chevron-down { font-size: .65rem; }
+.body-repair-status:focus-within { outline: 2px solid var(--journal-blue); }
+.body-repair-status select {
     position: absolute;
     inset: 0;
     width: 100%;

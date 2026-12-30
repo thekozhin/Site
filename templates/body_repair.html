@@ -165,7 +165,7 @@
                                 <input type="hidden" name="tab" value="{{ active_tab }}">
                                 <input type="hidden" name="scroll_y" value="0">
                                 {% set status_label = statuses.get(repair.repair_status, 'Без статуса') %}
-                                <span class="repair-status" data-status="{{ repair.repair_status }}" title="{{ status_label }}">
+                                <span class="body-repair-status" data-status="{{ repair.repair_status }}" title="{{ status_label }}">
                                     <i class="bi bi-{{ status_icons.get(repair.repair_status, 'dash-circle') }}" aria-hidden="true"></i>
                                     <i class="bi bi-chevron-down" aria-hidden="true"></i>
                                     <select name="repair_status" onchange="this.form.elements.scroll_y.value=window.scrollY; this.form.requestSubmit()" aria-label="Статус борта {{ repair.bort }}">
