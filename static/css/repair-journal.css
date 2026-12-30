@@ -38,9 +38,9 @@
         position: absolute;
         bottom: 12px;
         left: 4vw;
-        width: clamp(164px, 22vw, 290px);
-        aspect-ratio: 750 / 200;
-        background: url("../img/winter-bus.svg?v=3") center / contain no-repeat;
+        width: clamp(255px, 35vw, 460px);
+        aspect-ratio: 1190 / 212;
+        background: url("../img/winter-bus.svg?v=4") center / contain no-repeat;
     }
 
     .repair-bus {
@@ -53,9 +53,9 @@
     .repair-bus::before {
         content: "";
         display: block;
-        width: min(100%, 174px);
-        aspect-ratio: 750 / 200;
-        background: url("../img/winter-bus.svg?v=3") center / contain no-repeat;
+        width: min(100%, 276px);
+        aspect-ratio: 1190 / 212;
+        background: url("../img/winter-bus.svg?v=4") center / contain no-repeat;
     }
 
     .repair-page-heading .repair-tools .btn {

@@ -1,6 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 200">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-440 0 1190 212">
   <style>
     @media (prefers-reduced-motion: no-preference) {
+      .leg { animation: stride .92s ease-in-out var(--phase, 0s) infinite; }
+      .far { animation-delay: calc(var(--phase, 0s) - .46s); }
+      .deer { animation: bound .92s ease-in-out var(--phase, 0s) infinite; }
+      @keyframes stride {
+        from, to { transform: rotate(-24deg); }
+        50% { transform: rotate(24deg); }
+      }
+      @keyframes bound {
+        from, to { transform: translateY(3px); }
+        50% { transform: translateY(-4px); }
+      }
+      .spray { animation: scatter .68s linear var(--delay, 0s) infinite; }
+      .spray:nth-child(2) { animation-delay: calc(var(--delay, 0s) - .23s); }
+      .spray:nth-child(3) { animation-delay: calc(var(--delay, 0s) - .46s); }
+      @keyframes scatter {
+        0% { transform: translate(0, 0) scale(.35); opacity: 0; }
+        12% { opacity: 1; }
+        25% { transform: translate(-39px, -22px) scale(.7); }
+        50% { transform: translate(-78px, -30px); opacity: 1; }
+        75% { transform: translate(-117px, -22px) scale(1.25); }
+        100% { transform: translate(-156px, 0) scale(1.45); opacity: 0; }
+      }
       .lights { animation: shimmer 2.4s ease-in-out infinite; }
       .alternate { animation-delay: -1.2s; }
       @keyframes shimmer {
@@ -58,7 +80,42 @@
       <circle r="16" fill="url(#led)"/>
       <path fill="white" d="M0-14L2-2 12 0 2 2 0 14-2 2-12 0-2-2Z"/>
     </g>
+    <g id="deer" stroke-linecap="round" stroke-linejoin="round">
+      <g fill="none" stroke="#664032" stroke-width="4">
+        <path d="M72 22L63 12 62 3M64 13L55 9 53 4M73 22L78 10 76 4M78 12L85 6"/>
+        <path class="leg far" style="transform-origin:32px 49px" d="M32 49L20 65 3 68"/>
+        <path class="leg" style="transform-origin:55px 48px" d="M55 48L68 62 82 55"/>
+      </g>
+      <g fill="none" stroke="#a35c32" stroke-width="6">
+        <path class="leg" style="transform-origin:29px 48px" d="M29 48L18 55 3 48"/>
+        <path class="leg far" style="transform-origin:55px 46px" d="M55 46L74 49 88 39"/>
+      </g>
+      <path fill="#b96e3c" d="M19 41Q9 39 9 29L24 36Q32 30 53 34L66 19Q74 12 82 21L94 22Q101 33 79 33Q70 62 45 55Q16 58 19 41"/>
+      <path fill="#ffe3b0" d="M92 26Q94 32 77 32Q71 52 56 53L72 28Z"/>
+      <path fill="#96502c" d="M69 23Q53 24 53 16Q65 14 69 23"/>
+      <circle cx="77" cy="23" r="2" fill="#302336"/>
+      <circle cx="95" cy="24" r="4" fill="#ed3942"/>
+      <path stroke="#c52239" stroke-width="5" d="M60 27L74 38"/>
+      <circle cx="70" cy="40" r="4" fill="#ffca4b"/>
+    </g>
+    <g id="flakes" fill="white" stroke="#56a7e8" stroke-width="3">
+      <circle r="9"/>
+      <circle cx="-17" cy="-13" r="6"/>
+      <circle cx="13" cy="14" r="4"/>
+      <circle cx="-25" cy="7" r="3"/>
+    </g>
+    <g id="plume">
+      <use class="spray" href="#flakes" opacity="0"/>
+      <use class="spray" href="#flakes" opacity="0"/>
+      <use class="spray" href="#flakes" opacity="0"/>
+    </g>
   </defs>
+  <g transform="translate(-436 68) scale(1.65)">
+    <use class="deer" href="#deer"/>
+  </g>
+  <g transform="translate(-244 48) scale(1.9)">
+    <use class="deer" href="#deer" style="--phase:-.24s"/>
+  </g>
   <path fill="#16202c" d="M52 118H701V179H52Z"/>
   <use href="#wheel" x="213" y="169"/>
   <use href="#wheel" x="559" y="169"/>
@@ -108,4 +165,6 @@
     <text x="306" y="148" font-size="13">Питается от батареи</text>
     <text x="306" y="164" font-size="13">на крыше</text>
   </g>
+  <use href="#plume" x="196" y="194"/>
+  <use href="#plume" x="542" y="194" style="--delay:-.11s"/>
 </svg>
