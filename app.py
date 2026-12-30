@@ -1504,8 +1504,8 @@ def update_tag(task_id):
     ozch_details = request.form.get('ozch_details', '').strip()
 
     # 1. Извлекаем параметры сортировки из запроса
-    sort_by = request.form.get('sort_by', 'created_at')
-    order = request.form.get('order', 'desc')
+    sort_by = request.form.get('sort_by', 'board_number')
+    order = request.form.get('order', 'asc')
 
     if new_tag not in TAG_CHOICES:
         flash('Неизвестный статус заявки.', 'warning')
@@ -1681,9 +1681,8 @@ def index():
         return q.filter(Task.park == None)
 
     # 5. Сортировка и получение задач в ремонте
-    saved_sort = session if session.get('index_sort_selected') else {}
-    sort_by = request.args.get('sort_by', saved_sort.get('sort_by', 'created_at'))
-    order = request.args.get('order', saved_sort.get('order', 'desc'))
+    sort_by = request.args.get('sort_by', session.get('sort_by', 'board_number'))
+    order = request.args.get('order', session.get('order', 'asc'))
 
     query = Task.query.filter_by(status='in_repair')
     notes = selectinload(Task.repair_note)
@@ -1697,9 +1696,9 @@ def index():
     valid_sort_columns = ('board_number', 'created_at', 'tag', 'event_type')
     valid_orders = ['asc', 'desc']
     if sort_by not in valid_sort_columns:
-        sort_by = 'created_at'
+        sort_by = 'board_number'
     if order not in valid_orders:
-        order = 'desc'
+        order = 'asc'
 
     # Сохраняем параметры сортировки в сессии
     if not is_refresh:
@@ -1892,6 +1891,7 @@ def index():
 
     context = dict(
         index_sort_by=sort_by, index_sort_order=order,
+        index_sort_active=session.get('index_sort_selected', False),
         search_term=request.args.get('search', ''),
         index_today=now.strftime('%Y-%m-%d'),
         index_yesterday=(now - timedelta(days=1)).strftime('%Y-%m-%d'),
@@ -2453,8 +2453,8 @@ def save_repair_note(task_id):
         {"tag": "success"}, synchronize_session=False
     )
     db.session.commit()
-    return redirect(url_for('index', sort_by=request.args.get('sort_by', 'created_at'),
-                            order=request.args.get('order', 'desc')))
+    return redirect(url_for('index', sort_by=request.args.get('sort_by', 'board_number'),
+                            order=request.args.get('order', 'asc')))
 
 
 @application.route('/complete_task/<int:task_id>', methods=['GET', 'POST'])
@@ -2810,8 +2810,8 @@ def add_comment(task_id):
             return jsonify({'status': 'success', 'comment': comment})
 
         # Если обычная форма — редирект на mobile_index (согласно вашему app.py)
-        sort_by = request.form.get('sort_by', session.get('sort_by', 'created_at'))
-        order = request.form.get('order', session.get('order', 'desc'))
+        sort_by = request.form.get('sort_by', session.get('sort_by', 'board_number'))
+        order = request.form.get('order', session.get('order', 'asc'))
         return redirect(url_for('index', sort_by=sort_by, order=order))
 
     except Exception as e:
