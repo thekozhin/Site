@@ -11,6 +11,15 @@
     color: var(--journal-ink);
 }
 
+@media screen {
+    body.setrans-design {
+        background:
+            url("../img/winter-forest.svg") center bottom repeat-x fixed,
+            url("../img/new-year.svg") center top repeat fixed,
+            linear-gradient(#e4f2ff, #f8fbff 55%, #eaf5fc) fixed;
+    }
+}
+
 .setrans-design .site-header {
     padding: 0;
     border-bottom: 1px solid var(--journal-line);
