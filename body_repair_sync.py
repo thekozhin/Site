@@ -246,7 +246,7 @@ def register_body_repair_routes(application):
                 park=selected_park,
                 is_completed=(tab == 'ready')
             ).order_by(
-                BodyRepair.completed_at.desc() if tab == 'ready' else BodyRepair.request_date.desc(),
+                BodyRepair.completed_at.desc() if tab == 'ready' else BodyRepair.started_at.desc(),
                 BodyRepair.id.desc()
             ).all()
 

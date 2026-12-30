@@ -402,19 +402,13 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 .body-journal-table { min-width: 980px; }
 .body-journal-table :is(th, td) { padding: .4rem .3rem; white-space: nowrap; }
 .body-journal-table td { font-size: .82rem; }
-/* Седьмая колонка — «Начало» в работе и «Примечание» в готовых. */
-.body-journal-table tr > :nth-child(n+7) {
-    width: 1%;
-    padding-inline: 2px;
-}
-.body-journal-table td.journal-secondary > span {
-    display: block;
+.body-journal-table td.journal-secondary {
     max-width: 10rem;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 .body-journal-table thead th { position: sticky; top: 0; z-index: 2; }
-.body-journal-table .journal-row-actions { gap: 2px; }
+.body-journal-table .journal-row-actions { gap: .25rem; }
 .body-journal-table .btn { padding-inline: .35rem; }
 .repair-status {
     position: relative;
