@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 120">
+  <defs>
+    <g id="deer" stroke-linecap="round" stroke-linejoin="round">
+      <path fill="none" stroke="#664032" stroke-width="4" d="M32 49L20 65 3 68M55 48L68 62 82 55M72 22L63 12 62 3M64 13L55 9 53 4M73 22L78 10 76 4M78 12L85 6"/>
+      <path fill="none" stroke="#a35c32" stroke-width="6" d="M29 48L18 55 3 48M55 46L74 49 88 39"/>
+      <path fill="#b96e3c" d="M19 41Q9 39 9 29L24 36Q32 30 53 34L66 19Q74 12 82 21L94 22Q101 33 79 33Q70 62 45 55Q16 58 19 41"/>
+      <path fill="#ffe3b0" d="M92 26Q94 32 77 32Q71 52 56 53L72 28Z"/>
+      <path fill="#96502c" d="M69 23Q53 24 53 16Q65 14 69 23"/>
+      <circle cx="77" cy="23" r="2" fill="#302336"/>
+      <circle cx="95" cy="24" r="4" fill="#ed3942"/>
+      <path stroke="#c52239" stroke-width="5" d="M60 27L74 38"/>
+      <circle cx="70" cy="40" r="4" fill="#ffca4b"/>
+    </g>
+  </defs>
+  <path fill="none" stroke="#965232" stroke-width="2" d="M103 59Q160 105 237 58Q294 80 359 36"/>
+  <use href="#deer" x="166" y="24"/>
+  <use href="#deer" x="284" y="3"/>
+  <path fill="#19796f" d="M14 75Q3 49 36 36L26 22 53 24 45 37Q66 46 58 77Z"/>
+  <path fill="#cb203c" d="M42 78Q40 38 71 37Q95 35 98 78ZM48 29Q64-15 89 26Z"/>
+  <ellipse cx="71" cy="34" rx="19" ry="20" fill="#ffbd94"/>
+  <path fill="white" d="M51 30Q56 45 68 38Q76 34 84 41L90 34Q95 57 68 71Q48 57 51 30"/>
+  <path stroke="white" stroke-width="9" stroke-linecap="round" d="M50 27Q66 20 88 26M58 57L53 51"/>
+  <circle cx="71" cy="32" r="2"/><circle cx="83" cy="32" r="2"/>
+  <ellipse cx="78" cy="38" rx="5" ry="3" fill="#ed7464"/>
+  <path stroke="#cf1937" stroke-width="13" stroke-linecap="round" d="M89 52L104 58 115 44"/>
+  <path stroke="white" stroke-width="8" d="M106 46L117 54"/>
+  <path fill="none" stroke="#df941e" stroke-width="5" stroke-linecap="round" d="M15 109H120Q150 109 145 94Q141 87 136 95M38 94L33 109M105 94L112 109"/>
+  <path fill="#b41338" stroke="#ffca52" stroke-width="4" d="M7 58Q58 84 128 67L111 97H36Z"/>
+  <path fill="#ffe296" d="M72 73L76 81 86 82 78 87 80 94 72 90 64 94 66 87 58 82 68 81Z"/>
+</svg>

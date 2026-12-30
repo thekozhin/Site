@@ -15,9 +15,53 @@
     body.setrans-design {
         background:
             url("../img/winter-forest.svg") center bottom repeat-x fixed,
-            url("../img/new-year.svg") center top repeat fixed,
             linear-gradient(#e4f2ff, #f8fbff 55%, #eaf5fc) fixed;
     }
+    .winter-scene {
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: -1;
+    }
+
+    .winter-scene::after {
+        content: "";
+        position: absolute;
+        bottom: 12px;
+        left: 4vw;
+        width: clamp(164px, 22vw, 290px);
+        aspect-ratio: 390 / 120;
+        background: url("../img/frost-sleigh.svg") center / contain no-repeat;
+    }
+    .winter-scene::before {
+        content: "";
+        position: absolute;
+        inset: -300px -60px 0;
+        background: url("../img/new-year.svg") repeat;
+    }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+    .winter-scene::before { animation: snowfall 24s linear infinite; }
+
+    .winter-scene::after {
+        left: 0;
+        animation: sleigh-flight 32s linear infinite -9s;
+    }
+}
+
+@keyframes snowfall {
+    50% { transform: translate(52px, 150px); }
+    to { transform: translateY(300px); }
+}
+
+@keyframes sleigh-flight {
+    from { transform: translateX(-100%); }
+    25% { transform: translate(calc(25vw - 75%), -32px) rotate(-4deg); }
+    50% { transform: translate(calc(50vw - 50%), -6px) rotate(3deg); }
+    75% { transform: translate(calc(75vw - 25%), -42px) rotate(-5deg); }
+    to { transform: translateX(100vw); }
 }
 
 .setrans-design .site-header {
