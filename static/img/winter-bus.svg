@@ -1,6 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 200">
   <style>
     @media (prefers-reduced-motion: no-preference) {
+      .lights { animation: shimmer 2.4s ease-in-out infinite; }
+      .alternate { animation-delay: -1.2s; }
+      @keyframes shimmer {
+        0%, 100% { opacity: .48; }
+        50% { opacity: 1; }
+      }
       .hub { animation: roll 1s linear infinite; }
       @keyframes roll { to { transform: rotate(360deg); } }
     }
@@ -25,6 +31,19 @@
       <circle class="hub" r="12" fill="#687482" stroke="#e9edf3" stroke-width="3" stroke-dasharray="4 5"/>
       <circle r="6" fill="#d5dce5"/>
     </g>
+    <g id="strand">
+      <path d="M0 0Q70 17 140 0" stroke="#12324b" stroke-width="3" fill="none"/>
+      <g stroke="#fff" stroke-width="1.5">
+        <g class="lights">
+          <circle cx="17" cy="5" r="6" fill="#ff273f"/>
+          <circle cx="87" cy="9" r="6" fill="#19ffad"/>
+        </g>
+        <g class="lights alternate">
+          <circle cx="52" cy="9" r="6" fill="#ffcd13"/>
+          <circle cx="122" cy="5" r="6" fill="#fa78ff"/>
+        </g>
+      </g>
+    </g>
   </defs>
   <path fill="#16202c" d="M52 118H701V179H52Z"/>
   <use href="#wheel" x="213" y="169"/>
@@ -32,7 +51,20 @@
   <path fill="url(#blue)" stroke="#1567a2" stroke-width="2" d="M9 13Q12 4 24 4H589Q677 5 709 17Q721 22 722 70L728 173Q728 182 718 182H596Q599 133 559 133T522 181H251Q252 133 213 133T175 180L17 173Q4 172 4 158V49Z"/>
   <path fill="url(#glass)" d="M17 22H48L59 33H587Q631 15 704 26L714 125L605 127Q562 110 513 126H49L14 119Z"/>
   <path fill="#53657b" opacity=".38" d="M24 56H699L703 82H24Z"/>
-  <path stroke="#0d1827" stroke-width="10" d="M21 52H709M96 43V120M183 42V120M283 43V120M391 43V120M493 42V120M614 32V123M646 29V124"/>
+  <path stroke="#0d1827" stroke-width="10" d="M21 52H614M96 43V120M183 42V120M283 43V120M391 43V120M493 42V120M614 32V123"/>
+  <g id="ded-moroz">
+    <path fill="#eb2339" d="M620 124Q620 82 649 80Q674 80 681 124Z"/>
+    <path fill="#ffbd91" d="M637 57H678V67Q696 71 678 79L671 90H638Z"/>
+    <path fill="#fff" d="M634 56Q624 85 645 89Q652 99 677 104Q690 89 681 75Q669 70 658 79L646 66V56Z"/>
+    <path fill="#ff263b" d="M623 54Q639 21 663 32Q676 36 679 56H637L639 46Z"/>
+    <circle cx="625" cy="53" r="7" fill="white"/>
+    <path d="M636 57Q654 51 679 55" fill="none" stroke="white" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="669" cy="65" r="3" fill="#182238"/>
+    <ellipse cx="681" cy="71" rx="6" ry="4.5" fill="#ef6256"/>
+    <path stroke="#a4bdd0" stroke-width="5" stroke-linecap="round" d="M683 117L704 92M694 104L710 120"/>
+    <path stroke="#ff3644" stroke-width="14" fill="none" stroke-linecap="round" d="M641 98Q659 122 691 105"/>
+    <path stroke="white" stroke-width="8" d="M675 102L681 119"/>
+  </g>
   <path fill="url(#wave)" d="M62 14H580V28H62Z"/>
   <path fill="#101e30" d="M20 134L76 141V166L20 160Z"/>
   <path stroke="#152236" fill="none" stroke-width="6" d="M716 50Q743 52 742 76"/>
@@ -46,4 +78,13 @@
     <text x="306" y="148" font-size="13">Питается от батареи</text>
     <text x="306" y="164" font-size="13">на крыше</text>
   </g>
+  <g transform="translate(33 35)">
+    <use href="#strand"/>
+    <use href="#strand" x="140"/>
+    <use href="#strand" x="280"/>
+    <use href="#strand" x="420"/>
+  </g>
+  <use href="#strand" x="25" y="146"/>
+  <use href="#strand" transform="translate(257 169) scale(.92 .78)"/>
+  <use href="#strand" transform="translate(386 169) scale(.92 .78)"/>
 </svg>
