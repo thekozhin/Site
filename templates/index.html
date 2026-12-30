@@ -33,7 +33,7 @@
                 <div class="repair-page-heading">
                     <h1 class="section-title">В ремонте</h1>
                     <div class="repair-tools">
-                        <a href="{{ url_for('export_tasks', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
+                        <a href="{{ url_for('export_tasks', sort_by=session.get('sort_by', 'created_at'), order=session.get('order', 'desc')) }}"
                            class="btn btn-outline-primary btn-sm">Выгрузить список</a>
                         <button class="btn btn-primary btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#addTaskModal">
                             Добавить
@@ -93,8 +93,8 @@
                                     <input type="hidden" id="ozchTaskId" name="task_id">
                                     <input type="hidden" id="ozchTag" name="tag" value="ozch">
                                     <input type="hidden" name="sort_by"
-                                           value="{{ session.get('sort_by', 'board_number') }}">
-                                    <input type="hidden" name="order" value="{{ session.get('order', 'asc') }}">
+                                           value="{{ session.get('sort_by', 'created_at') }}">
+                                    <input type="hidden" name="order" value="{{ session.get('order', 'desc') }}">
                                 </form>
                             </div>
                             <div class="modal-footer">
@@ -122,8 +122,8 @@
                                     </div>
                                     <input type="hidden" id="commentTaskId" name="task_id">
                                     <input type="hidden" name="sort_by"
-                                           value="{{ session.get('sort_by', 'board_number') }}">
-                                    <input type="hidden" name="order" value="{{ session.get('order', 'asc') }}">
+                                           value="{{ session.get('sort_by', 'created_at') }}">
+                                    <input type="hidden" name="order" value="{{ session.get('order', 'desc') }}">
                                 </form>
                             </div>
                             <div class="modal-footer">
@@ -137,7 +137,7 @@
 
                 <section class="repair-table" aria-label="Заявки в ремонте">
                     {% macro sort_header(column, label, css_class='') %}
-                        {% set active = index_sort_active and index_sort_by == column %}
+                        {% set active = index_sort_by == column %}
                         {% set next_order = 'desc' if active and index_sort_order == 'asc' else 'asc' %}
                         <a class="repair-sort {{ css_class }}{% if active %} repair-sort-active{% endif %}"
                            href="{{ url_for('index', sort_by=column, order=next_order, search=search_term or none) }}"
@@ -328,13 +328,13 @@
                                 const sortByInput = document.createElement('input');
                                 sortByInput.type = 'hidden';
                                 sortByInput.name = 'sort_by';
-                                sortByInput.value = urlParams.get('sort_by') || '{{ session.get('sort_by', 'board_number') }}';
+                                sortByInput.value = urlParams.get('sort_by') || '{{ session.get('sort_by', 'created_at') }}';
                                 tempForm.appendChild(sortByInput);
 
                                 const orderInput = document.createElement('input');
                                 orderInput.type = 'hidden';
                                 orderInput.name = 'order';
-                                orderInput.value = urlParams.get('order') || '{{ session.get('order', 'asc') }}';
+                                orderInput.value = urlParams.get('order') || '{{ session.get('order', 'desc') }}';
                                 tempForm.appendChild(orderInput);
 
                                 document.body.appendChild(tempForm);
@@ -365,15 +365,15 @@
                                 'tag': 'ozch',
                                 'from_otk': form.dataset.fromOtk,
                                 'ozch_details': ozchDetails,
-                                'sort_by': '{{ session.get('sort_by', 'board_number') }}',
-                                'order': '{{ session.get('order', 'asc') }}'
+                                'sort_by': '{{ session.get('sort_by', 'created_at') }}',
+                                'order': '{{ session.get('order', 'desc') }}'
                             })
                         })
                             .then(response => {
                                 if (response.ok) {
                                     const url = new URL(window.location.href);
-                                    url.searchParams.set('sort_by', '{{ session.get('sort_by', 'board_number') }}');
-                                    url.searchParams.set('order', '{{ session.get('order', 'asc') }}');
+                                    url.searchParams.set('sort_by', '{{ session.get('sort_by', 'created_at') }}');
+                                    url.searchParams.set('order', '{{ session.get('order', 'desc') }}');
                                     saveRepairScroll();
                                     window.location.href = url.toString();
                                 } else {
@@ -430,8 +430,8 @@
                             },
                             body: new URLSearchParams({
                                 'comment': comment,
-                                'sort_by': '{{ session.get('sort_by', 'board_number') }}',
-                                'order': '{{ session.get('order', 'asc') }}'
+                                'sort_by': '{{ session.get('sort_by', 'created_at') }}',
+                                'order': '{{ session.get('order', 'desc') }}'
                             })
                         })
                             .then(response => response.json())

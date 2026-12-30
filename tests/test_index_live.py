@@ -643,3 +643,15 @@ def test_workshop_handoff(index_client):
     task.status = 'completed'
     mod.db.session.commit()
     assert client.post(url, data=data).status_code == 409
+
+
+def test_default_order_newest_request_first(index_client):
+    mod, client, _ = index_client
+    for day, board in enumerate(['164076', '164077'], 1):
+        mod.Task.query.filter_by(board_number=board).one().created_at = datetime(2026, 1, day)
+    mod.db.session.commit()
+    with client.session_transaction() as sess:
+        sess.update(sort_by='board_number', order='asc')
+    data = refresh(client).get_json()
+    assert (data['sort_by'], data['order']) == ('created_at', 'desc')
+    assert data['tasks_html'].index('164077') < data['tasks_html'].index('164076')

@@ -55,7 +55,7 @@
     <header class="site-header">
             <div class="site-header-inner">
                 <div class="site-nav-bar">
-                <a href="{{ url_for('to_schedule') if schedule_only else url_for('index', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
+                <a href="{{ url_for('to_schedule') if schedule_only else url_for('index') }}"
                    class="site-brand text-decoration-none">
                     <img class="site-brand-mark" src="{{ url_for('static', filename='img/setrans-bus-gear.png') }}"
                          alt="" width="48" height="33">
@@ -68,7 +68,7 @@
                     {% else %}
                     {% if current_user.company in ['Сетранс'] %}
                         <li>
-                            <a href="{{ url_for('index', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
+                            <a href="{{ url_for('index') }}"
                                class="nav-link px-2 {{ 'text-primary' if request.endpoint == 'index' else 'link-secondary' }}">В
                                 ремонте</a>
                         </li>
@@ -283,7 +283,7 @@
     {% if not schedule_only %}
     <!-- Add Task Modal -->
     <form id="addTaskForm" method="POST"
-          action="{{ url_for('add_task', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}"
+          action="{{ url_for('add_task', sort_by=session.get('sort_by', 'created_at'), order=session.get('order', 'desc')) }}"
           class="mt-3 mb-3">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="modal fade" id="addTaskModal" tabindex="-1" aria-labelledby="addTaskModalLabel" aria-hidden="true">
@@ -303,8 +303,8 @@
                             <textarea class="form-control" id="description" name="description" rows="3"
                                       required></textarea>
                         </div>
-                        <input type="hidden" name="sort_by" value="{{ session.get('sort_by', 'board_number') }}">
-                        <input type="hidden" name="order" value="{{ session.get('order', 'asc') }}">
+                        <input type="hidden" name="sort_by" value="{{ session.get('sort_by', 'created_at') }}">
+                        <input type="hidden" name="order" value="{{ session.get('order', 'desc') }}">
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Закрыть</button>
@@ -332,7 +332,7 @@
                     </div>
 
                     <form method="POST"
-                          action="{{ url_for('add_task', sort_by=session.get('sort_by', 'board_number'), order=session.get('order', 'asc')) }}">
+                          action="{{ url_for('add_task', sort_by=session.get('sort_by', 'created_at'), order=session.get('order', 'desc')) }}">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <div class="modal-body">
                             <div class="card border-danger mb-3">
@@ -349,8 +349,8 @@
 
                             <input type="hidden" name="board_number" value="{{ pending_task.board_number }}">
                             <input type="hidden" name="description" value="{{ pending_task.description }}">
-                            <input type="hidden" name="sort_by" value="{{ session.get('sort_by', 'board_number') }}">
-                            <input type="hidden" name="order" value="{{ session.get('order', 'asc') }}">
+                            <input type="hidden" name="sort_by" value="{{ session.get('sort_by', 'created_at') }}">
+                            <input type="hidden" name="order" value="{{ session.get('order', 'desc') }}">
                             <input type="hidden" name="comment_checked" value="1">
                         </div>
 
