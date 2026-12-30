@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 200">
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .hub { animation: roll 1s linear infinite; }
+      @keyframes roll { to { transform: rotate(360deg); } }
+    }
+  </style>
+  <defs>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop stop-color="#54baff"/>
+      <stop offset=".26" stop-color="#0879ce"/>
+      <stop offset="1" stop-color="#006abb"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="#081222"/>
+      <stop offset=".65" stop-color="#26394c"/>
+      <stop offset="1" stop-color="#101d30"/>
+    </linearGradient>
+    <pattern id="wave" width="32" height="14" patternUnits="userSpaceOnUse">
+      <path d="M0 7Q8 -4 16 7T32 7" stroke="#fff" stroke-width="2.5" fill="none"/>
+    </pattern>
+    <g id="wheel">
+      <circle r="30" fill="#16202c"/>
+      <circle r="19" fill="#a2afbe" stroke="#394452" stroke-width="4"/>
+      <circle class="hub" r="12" fill="#687482" stroke="#e9edf3" stroke-width="3" stroke-dasharray="4 5"/>
+      <circle r="6" fill="#d5dce5"/>
+    </g>
+  </defs>
+  <path fill="#16202c" d="M52 118H701V179H52Z"/>
+  <use href="#wheel" x="213" y="169"/>
+  <use href="#wheel" x="559" y="169"/>
+  <path fill="url(#blue)" stroke="#1567a2" stroke-width="2" d="M9 13Q12 4 24 4H589Q677 5 709 17Q721 22 722 70L728 173Q728 182 718 182H596Q599 133 559 133T522 181H251Q252 133 213 133T175 180L17 173Q4 172 4 158V49Z"/>
+  <path fill="url(#glass)" d="M17 22H48L59 33H587Q631 15 704 26L714 125L605 127Q562 110 513 126H49L14 119Z"/>
+  <path fill="#53657b" opacity=".38" d="M24 56H699L703 82H24Z"/>
+  <path stroke="#0d1827" stroke-width="10" d="M21 52H709M96 43V120M183 42V120M283 43V120M391 43V120M493 42V120M614 32V123M646 29V124"/>
+  <path fill="url(#wave)" d="M62 14H580V28H62Z"/>
+  <path fill="#101e30" d="M20 134L76 141V166L20 160Z"/>
+  <path stroke="#152236" fill="none" stroke-width="6" d="M716 50Q743 52 742 76"/>
+  <rect x="735" y="62" width="12" height="22" rx="4" fill="#152236"/>
+  <path stroke="#154e84" stroke-width="2" d="M97 122V176M283 122V179M392 122V179M493 122V179M614 122V179"/>
+  <path fill="#ff434d" d="M5 133H13V157H5Z"/>
+  <path fill="#fff6b6" d="M704 160L726 155V165H710Z"/>
+  <g fill="white" font-family="Arial, sans-serif">
+    <text x="352" y="120" text-anchor="middle" font-size="62" font-weight="bold">Это электробус</text>
+    <text x="637" y="177" font-size="15">411490</text>
+    <text x="306" y="148" font-size="13">Питается от батареи</text>
+    <text x="306" y="164" font-size="13">на крыше</text>
+  </g>
+</svg>

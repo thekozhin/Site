@@ -33,29 +33,29 @@
         z-index: -1;
     }
 
-    body:not(:has(.repair-sleigh)) .winter-scene::after {
+    body:not(:has(.repair-bus)) .winter-scene::after {
         content: "";
         position: absolute;
         bottom: 12px;
         left: 4vw;
         width: clamp(164px, 22vw, 290px);
-        aspect-ratio: 390 / 120;
-        background: url("../img/frost-sleigh.svg?v=2") center / contain no-repeat;
+        aspect-ratio: 750 / 200;
+        background: url("../img/winter-bus.svg") center / contain no-repeat;
     }
 
-    .repair-sleigh {
+    .repair-bus {
         flex: 1 0 124px;
         container-type: inline-size;
         overflow: hidden;
         pointer-events: none;
     }
 
-    .repair-sleigh::before {
+    .repair-bus::before {
         content: "";
         display: block;
-        width: min(100%, 150px);
-        aspect-ratio: 390 / 120;
-        background: url("../img/frost-sleigh.svg?v=2") center / contain no-repeat;
+        width: min(100%, 174px);
+        aspect-ratio: 750 / 200;
+        background: url("../img/winter-bus.svg") center / contain no-repeat;
     }
 
     .repair-page-heading .repair-tools .btn {
@@ -86,19 +86,19 @@
 }
 
 @media screen and (prefers-reduced-motion: no-preference) {
-    .repair-sleigh::before {
-        animation: heading-flight 18s linear infinite -6s;
+    .repair-bus::before {
+        animation: heading-drive 18s linear infinite -6s;
     }
 
     .winter-scene::before { animation: snowfall 24s linear infinite; }
 
-    body:not(:has(.repair-sleigh)) .winter-scene::after {
+    body:not(:has(.repair-bus)) .winter-scene::after {
         left: 0;
-        animation: sleigh-flight 32s linear infinite -9s;
+        animation: winter-drive 32s linear infinite -9s;
     }
 }
 
-@keyframes heading-flight {
+@keyframes heading-drive {
     from { transform: translateX(-100%); }
     to { transform: translateX(100cqw); }
 }
@@ -108,11 +108,8 @@
     to { transform: translateY(300px); }
 }
 
-@keyframes sleigh-flight {
+@keyframes winter-drive {
     from { transform: translateX(-100%); }
-    25% { transform: translate(calc(25vw - 75%), -32px) rotate(-4deg); }
-    50% { transform: translate(calc(50vw - 50%), -6px) rotate(3deg); }
-    75% { transform: translate(calc(75vw - 25%), -42px) rotate(-5deg); }
     to { transform: translateX(100vw); }
 }
 
