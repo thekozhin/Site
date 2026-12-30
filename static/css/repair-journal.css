@@ -400,16 +400,43 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 
 .body-repair-table-scroll { max-height: 70vh; overflow: auto; }
 .body-journal-table { min-width: 980px; }
-.body-journal-table :is(th, td) { padding: .42rem .35rem; }
+.body-journal-table :is(th, td) { padding: .4rem .3rem; white-space: nowrap; }
 .body-journal-table td { font-size: .82rem; }
-.body-journal-table td.journal-secondary { width: 9rem; min-width: 6rem; overflow-wrap: anywhere; }
-.body-journal-table td:nth-child(4) { min-width: 5rem; overflow-wrap: anywhere; }
-.body-journal-table thead th { white-space: normal; position: sticky; top: 0; z-index: 2; }
-.body-journal-table th:is(:first-child, :nth-child(2)),
-.body-journal-table td:is(:first-child, :nth-child(2)) { white-space: nowrap; }
+.body-journal-table td.journal-secondary {
+    max-width: 10rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.body-journal-table thead th { position: sticky; top: 0; z-index: 2; }
+.body-journal-table .journal-row-actions { gap: .25rem; }
+.body-journal-table .btn { padding-inline: .35rem; }
+.repair-status {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    padding: .2rem .4rem;
+    border: 1px solid var(--journal-line);
+    border-radius: 6px;
+    color: var(--journal-muted);
+    font-size: 1rem;
+}
+.repair-status[data-status="in_work"] { color: var(--journal-blue); }
+.repair-status[data-status="approval_mgt"] { color: #7041a1; }
+.repair-status[data-status="waiting_parts"] { color: #995600; }
+.repair-status .bi-chevron-down { font-size: .65rem; }
+.repair-status:focus-within { outline: 2px solid var(--journal-blue); }
+.repair-status select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+}
 .body-journal-table .body-repair-reason {
     width: 42%;
-    min-width: min(30rem, 75vw);
+    min-width: clamp(18rem, 30vw, 30rem);
     font-size: .875rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;

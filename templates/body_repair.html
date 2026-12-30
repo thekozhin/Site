@@ -87,6 +87,7 @@
         </div>
     {% endif %}
 
+    {% set status_icons = {'in_work': 'tools', 'approval_mgt': 'clipboard-check', 'waiting_parts': 'hourglass-split'} %}
     {% set ready = active_tab == 'ready' %}
     {% macro date_cell(value, format='%d.%m.%Y') %}
         <td class="text-nowrap" data-sort="{{ value.isoformat() if value else '' }}">{{ value.strftime(format) if value else '—' }}</td>
@@ -97,19 +98,19 @@
             <tr>
                 <th class="text-center" scope="col" title="{{ 'СБИС' if ready else 'Согласовано' }}">{{ 'СБИС' if ready else 'СГЛ' }}</th>
                 <th scope="col">Борт</th>
-                <th title="Дата подачи заявки в СЭТранс">Дата заявки</th>
+                <th title="Дата подачи заявки в СЭТранс">Заявка</th>
                 <th>Заказ-наряд</th>
                 {% if ready %}<th>Сумма, ₽</th>{% endif %}
                 <th>Причина обращения</th>
                 {% if not ready %}
                 <th>Статус</th>
-                <th>Дата начала</th>
+                <th title="Дата начала">Начало</th>
                 {% endif %}
                 <th>Примечание</th>
                 {% if show_repair_type %}
                 <th>Вид ремонта</th>
                 {% endif %}
-                {% if ready %}<th>Дата завершения</th>{% endif %}
+                {% if ready %}<th title="Дата завершения">Завершено</th>{% endif %}
                 <th scope="col" data-action><span class="visually-hidden">Ссылка на источник</span></th>
                 <th data-action>Действие</th>
             </tr>
@@ -163,17 +164,22 @@
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <input type="hidden" name="tab" value="{{ active_tab }}">
                                 <input type="hidden" name="scroll_y" value="0">
-                                <select class="form-select form-select-sm" name="repair_status" onchange="this.form.elements.scroll_y.value=window.scrollY; this.form.requestSubmit()" aria-label="Статус борта {{ repair.bort }}">
-                                    <option value="" {{ 'selected' if not repair.repair_status else '' }}>—</option>
-                                    {% for value, label in statuses.items() %}
-                                        <option value="{{ value }}" {{ 'selected' if repair.repair_status == value else '' }}>{{ label }}</option>
-                                    {% endfor %}
-                                </select>
+                                {% set status_label = statuses.get(repair.repair_status, 'Без статуса') %}
+                                <span class="repair-status" data-status="{{ repair.repair_status }}" title="{{ status_label }}">
+                                    <i class="bi bi-{{ status_icons.get(repair.repair_status, 'dash-circle') }}" aria-hidden="true"></i>
+                                    <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                                    <select name="repair_status" onchange="this.form.elements.scroll_y.value=window.scrollY; this.form.requestSubmit()" aria-label="Статус борта {{ repair.bort }}">
+                                        <option value="" {{ 'selected' if not repair.repair_status else '' }}>Без статуса</option>
+                                        {% for value, label in statuses.items() %}
+                                            <option value="{{ value }}" {{ 'selected' if repair.repair_status == value else '' }}>{{ label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </span>
                             </form>
                     </td>
                     {{ date_cell(repair.started_at) }}
                     {% endif %}
-                    <td class="text-break journal-secondary">{{ repair.note or '—' }}</td>
+                    <td class="journal-secondary" title="{{ repair.note or '' }}">{{ repair.note or '—' }}</td>
                     {% if show_repair_type %}
                     <td>{{ repair_types.get(repair.repair_type, '—') }}</td>
                     {% endif %}
