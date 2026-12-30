@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-440 0 1190 212">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1190 212">
   <style>
     @media (prefers-reduced-motion: no-preference) {
       .leg { animation: stride .92s ease-in-out var(--phase, 0s) infinite; }
@@ -110,10 +110,12 @@
       <use class="spray" href="#flakes" opacity="0"/>
     </g>
   </defs>
-  <g transform="translate(-436 68) scale(1.65)">
+  <path d="M721 166Q812 157 906 131Q1010 144 1117 119"
+        fill="none" stroke="#ac2436" stroke-width="6"/>
+  <g transform="translate(794 68) scale(1.65)">
     <use class="deer" href="#deer"/>
   </g>
-  <g transform="translate(-244 48) scale(1.9)">
+  <g transform="translate(984 48) scale(1.9)">
     <use class="deer" href="#deer" style="--phase:-.24s"/>
   </g>
   <path fill="#16202c" d="M52 118H701V179H52Z"/>
@@ -165,6 +167,7 @@
     <text x="306" y="148" font-size="13">Питается от батареи</text>
     <text x="306" y="164" font-size="13">на крыше</text>
   </g>
+  <circle cx="721" cy="166" r="6" fill="#ffcf56" stroke="#832738" stroke-width="3"/>
   <use href="#plume" x="196" y="194"/>
   <use href="#plume" x="542" y="194" style="--delay:-.11s"/>
 </svg>
