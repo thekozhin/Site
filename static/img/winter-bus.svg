@@ -31,18 +31,32 @@
       <circle class="hub" r="12" fill="#687482" stroke="#e9edf3" stroke-width="3" stroke-dasharray="4 5"/>
       <circle r="6" fill="#d5dce5"/>
     </g>
-    <g id="strand">
-      <path d="M0 0Q70 17 140 0" stroke="#12324b" stroke-width="3" fill="none"/>
-      <g stroke="#fff" stroke-width="1.5">
-        <g class="lights">
-          <circle cx="17" cy="5" r="6" fill="#ff273f"/>
-          <circle cx="87" cy="9" r="6" fill="#19ffad"/>
-        </g>
-        <g class="lights alternate">
-          <circle cx="52" cy="9" r="6" fill="#ffcd13"/>
-          <circle cx="122" cy="5" r="6" fill="#fa78ff"/>
-        </g>
+    <radialGradient id="led">
+      <stop offset=".22" stop-color="white"/>
+      <stop offset=".38" stop-color="#bdefff"/>
+      <stop offset=".65" stop-color="#479bff" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#176aff" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="curtain" width="68" height="52" patternUnits="userSpaceOnUse">
+      <path d="M8 0V52M25 0V52M42 0V52M59 0V52" stroke="#a0dbff" opacity=".52"/>
+      <g fill="url(#led)">
+        <circle cx="8" cy="9" r="8"/>
+        <circle cx="8" cy="25" r="6"/>
+        <circle cx="8" cy="42" r="9"/>
+        <circle cx="25" cy="13" r="7"/>
+        <circle cx="25" cy="30" r="10"/>
+        <circle cx="25" cy="46" r="6"/>
+        <circle cx="42" cy="8" r="7"/>
+        <circle cx="42" cy="24" r="9"/>
+        <circle cx="42" cy="39" r="6"/>
+        <circle cx="59" cy="12" r="9"/>
+        <circle cx="59" cy="29" r="6"/>
+        <circle cx="59" cy="44" r="8"/>
       </g>
+    </pattern>
+    <g id="spark">
+      <circle r="16" fill="url(#led)"/>
+      <path fill="white" d="M0-14L2-2 12 0 2 2 0 14-2 2-12 0-2-2Z"/>
     </g>
   </defs>
   <path fill="#16202c" d="M52 118H701V179H52Z"/>
@@ -52,6 +66,22 @@
   <path fill="url(#glass)" d="M17 22H48L59 33H587Q631 15 704 26L714 125L605 127Q562 110 513 126H49L14 119Z"/>
   <path fill="#53657b" opacity=".38" d="M24 56H699L703 82H24Z"/>
   <path stroke="#0d1827" stroke-width="10" d="M21 52H614M96 43V120M183 42V120M283 43V120M391 43V120M493 42V120M614 32V123"/>
+  <path fill="url(#curtain)" d="M13 13Q14 5 26 5H580Q655 5 707 19L709 28H615V62H90V122H536V62H615V122H721L725 179H599Q598 130 559 130T519 179H254Q253 130 213 130T172 178L10 171Z"/>
+  <path fill="url(#curtain)" opacity=".32" d="M90 62H536V122H90Z"/>
+  <g class="lights">
+    <use href="#spark" x="42" y="76"/>
+    <use href="#spark" x="161" y="30"/>
+    <use href="#spark" x="280" y="145"/>
+    <use href="#spark" x="467" y="44"/>
+    <use href="#spark" x="612" y="146"/>
+  </g>
+  <g class="lights alternate">
+    <use href="#spark" x="93" y="145"/>
+    <use href="#spark" x="331" y="44"/>
+    <use href="#spark" x="484" y="161"/>
+    <use href="#spark" x="586" y="24"/>
+    <use href="#spark" x="705" y="145"/>
+  </g>
   <g id="ded-moroz">
     <path fill="#eb2339" d="M620 124Q620 82 649 80Q674 80 681 124Z"/>
     <path fill="#ffbd91" d="M637 57H678V67Q696 71 678 79L671 90H638Z"/>
@@ -71,20 +101,11 @@
   <rect x="735" y="62" width="12" height="22" rx="4" fill="#152236"/>
   <path stroke="#154e84" stroke-width="2" d="M97 122V176M283 122V179M392 122V179M493 122V179M614 122V179"/>
   <path fill="#ff434d" d="M5 133H13V157H5Z"/>
-  <path fill="#fff6b6" d="M704 160L726 155V165H710Z"/>
-  <g fill="white" font-family="Arial, sans-serif">
+  <path fill="#efffff" d="M704 160L726 155V165H710Z"/>
+  <g fill="white" font-family="Arial, sans-serif" paint-order="stroke" stroke="#10335d" stroke-width="2.5">
     <text x="352" y="120" text-anchor="middle" font-size="62" font-weight="bold">Это электробус</text>
     <text x="637" y="177" font-size="15">411490</text>
     <text x="306" y="148" font-size="13">Питается от батареи</text>
     <text x="306" y="164" font-size="13">на крыше</text>
   </g>
-  <g transform="translate(33 35)">
-    <use href="#strand"/>
-    <use href="#strand" x="140"/>
-    <use href="#strand" x="280"/>
-    <use href="#strand" x="420"/>
-  </g>
-  <use href="#strand" x="25" y="146"/>
-  <use href="#strand" transform="translate(257 169) scale(.92 .78)"/>
-  <use href="#strand" transform="translate(386 169) scale(.92 .78)"/>
 </svg>
