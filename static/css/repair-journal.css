@@ -25,7 +25,7 @@
         z-index: -1;
     }
 
-    .winter-scene::after {
+    body:not(:has(.repair-sleigh)) .winter-scene::after {
         content: "";
         position: absolute;
         bottom: 12px;
@@ -34,6 +34,22 @@
         aspect-ratio: 390 / 120;
         background: url("../img/frost-sleigh.svg") center / contain no-repeat;
     }
+
+    .repair-sleigh {
+        flex: 1 0 124px;
+        container-type: inline-size;
+        overflow: hidden;
+        pointer-events: none;
+    }
+
+    .repair-sleigh::before {
+        content: "";
+        display: block;
+        width: min(100%, 150px);
+        aspect-ratio: 390 / 120;
+        background: url("../img/frost-sleigh.svg") center / contain no-repeat;
+    }
+
     .winter-scene::before {
         content: "";
         position: absolute;
@@ -43,12 +59,21 @@
 }
 
 @media screen and (prefers-reduced-motion: no-preference) {
+    .repair-sleigh::before {
+        animation: heading-flight 18s linear infinite -6s;
+    }
+
     .winter-scene::before { animation: snowfall 24s linear infinite; }
 
-    .winter-scene::after {
+    body:not(:has(.repair-sleigh)) .winter-scene::after {
         left: 0;
         animation: sleigh-flight 32s linear infinite -9s;
     }
+}
+
+@keyframes heading-flight {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(100cqw); }
 }
 
 @keyframes snowfall {
