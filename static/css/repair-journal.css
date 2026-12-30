@@ -400,11 +400,17 @@ a.journal-board-number:hover, .journal-sort:hover { text-decoration: underline; 
 
 .body-repair-table-scroll { max-height: 70vh; overflow: auto; }
 .body-journal-table { min-width: 980px; }
-.body-journal-table thead th { position: sticky; top: 0; z-index: 2; }
+.body-journal-table :is(th, td) { padding: .42rem .35rem; }
+.body-journal-table td { font-size: .82rem; }
+.body-journal-table td.journal-secondary { width: 9rem; min-width: 6rem; overflow-wrap: anywhere; }
+.body-journal-table td:nth-child(4) { min-width: 5rem; overflow-wrap: anywhere; }
+.body-journal-table thead th { white-space: normal; position: sticky; top: 0; z-index: 2; }
 .body-journal-table th:is(:first-child, :nth-child(2)),
 .body-journal-table td:is(:first-child, :nth-child(2)) { white-space: nowrap; }
 .body-journal-table .body-repair-reason {
-    min-width: min(22rem, 75vw);
+    width: 42%;
+    min-width: min(30rem, 75vw);
+    font-size: .875rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
