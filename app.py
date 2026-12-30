@@ -479,6 +479,7 @@ def login():
 
         if user and verify_and_upgrade_password(user, password):
             login_user(user)
+            session['login_shift'] = login_shift(datetime.fromtimestamp(_time.time(), tz))
             session['available_parks'] = user.allowed_parks or []
 
             # Set selected_park to default_park if it exists and is in allowed_parks
@@ -576,12 +577,34 @@ def load_user(user_id):
 PUBLIC_ENDPOINTS = {'login', 'static', 'health', 'csrf_token_refresh'}
 
 
+def login_shift(moment):
+    """Дата начала смены в 08:00 по Москве."""
+    return (moment.astimezone(tz) - timedelta(hours=8)).date().isoformat()
+
+
+def session_shift():
+    if 'login_shift' in session:
+        return session['login_shift']
+    # Для старых сессий используем время подписи уже проверенной Flask cookie.
+    interface = application.session_interface
+    cookie = request.cookies.get(interface.get_cookie_name(application))
+    if cookie:
+        serializer = interface.get_signing_serializer(application)
+        _, signed_at = serializer.loads(cookie, return_timestamp=True)
+        return login_shift(signed_at)
+    return None
+
+
 @application.before_request
 def require_login_globally():
     """Требует входа для защищённых маршрутов, пропуская публичные и неизвестные адреса."""
     # Не мешаем отдаче 404 по несуществующим путям
     if request.endpoint is None:
         return None
+    if (current_user.is_authenticated and current_user.username != 'admin'
+            and session_shift() != login_shift(datetime.fromtimestamp(_time.time(), tz))):
+        logout_user()
+        session.clear()
     if current_user.is_authenticated and current_user.schedule_only:
         if request.endpoint in {'login', 'index'} and request.method in {'GET', 'HEAD'}:
             return redirect(url_for('to_schedule'))
