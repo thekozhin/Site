@@ -354,6 +354,10 @@
     const savedSort = JSON.parse(sessionStorage.getItem(repairSortKey));
     if (savedSort && repairHeaders[savedSort.index] && [1, -1].includes(savedSort.direction)) {
         sortRepairs(repairHeaders[savedSort.index], savedSort.direction);
+    } else if (repairTab === 'in_work') {
+        const header = repairHeaders[2];
+        header.setAttribute('aria-sort', 'descending');
+        header.firstChild.textContent = header.dataset.label + ' ↓';
     }
 
     const savedScroll = JSON.parse(sessionStorage.getItem(repairScrollKey));

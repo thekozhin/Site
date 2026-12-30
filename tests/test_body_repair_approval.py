@@ -964,3 +964,14 @@ def test_resume_existing_saby_document(body_page, monkeypatch, tmp_path):
     assert client.post(url,data=form).status_code==409
     assert [c.kwargs['json']['method'] for c in post.call_args_list]==[
         'СБИС.ПрочитатьДокумент']*3+['СБИС.ВыполнитьДействие']
+
+
+def test_work_sorted_by_request_date_before_start_date(body_page):
+    mod, body, client, ids, _ = body_page
+    for i, day in enumerate([2, 1, None]):
+        row = mod.db.session.get(body.BodyRepair, ids[i])
+        row.request_date = date(2026, 1, day) if day else None
+        row.started_at = date(2026, 2, i + 1)
+    mod.db.session.commit()
+    html = client.get('/body-repair?tab=in_work').text
+    assert html.index('>Ремонт</td>') < html.index('>Вторая запись того же борта</td>') < html.index('>Другой борт</td>')
