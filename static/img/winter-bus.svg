@@ -162,7 +162,7 @@
   <path fill="#ff434d" d="M5 133H13V157H5Z"/>
   <path fill="#efffff" d="M704 160L726 155V165H710Z"/>
   <g fill="white" font-family="Arial, sans-serif" paint-order="stroke" stroke="#10335d" stroke-width="2.5">
-    <text x="352" y="120" text-anchor="middle" font-size="62" font-weight="bold">Это электробус</text>
+    <text x="352" y="120" text-anchor="middle" font-size="62" font-weight="bold">Это олениобус</text>
     <text x="637" y="177" font-size="15">411490</text>
     <text x="306" y="148" font-size="13">Питается от батареи</text>
     <text x="306" y="164" font-size="13">на крыше</text>
