@@ -1681,9 +1681,9 @@ def index():
         return q.filter(Task.park == None)
 
     # 5. Сортировка и получение задач в ремонте
-    saved_sort = session if session.get('index_sort_selected') else {}
-    sort_by = request.args.get('sort_by', saved_sort.get('sort_by', 'created_at'))
-    order = request.args.get('order', saved_sort.get('order', 'desc'))
+    # При новом входе в журнал не наследуем порядок предыдущего просмотра.
+    sort_by = request.args.get('sort_by', 'created_at')
+    order = request.args.get('order', 'desc')
 
     query = Task.query.filter_by(status='in_repair')
     notes = selectinload(Task.repair_note)
@@ -1705,8 +1705,6 @@ def index():
     if not is_refresh:
         session['sort_by'] = sort_by
         session['order'] = order
-        if request.args.get('sort_by') in valid_sort_columns:
-            session['index_sort_selected'] = True
 
     sort_column = case(TAG_CHOICES, value=Task.tag, else_='') if sort_by == 'tag' else getattr(Task, sort_by)
     if sort_by == 'tag' and selected_park in (None, '', 'Нагатино'):

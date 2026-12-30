@@ -650,8 +650,10 @@ def test_default_order_newest_request_first(index_client):
     for day, board in enumerate(['164076', '164077'], 1):
         mod.Task.query.filter_by(board_number=board).one().created_at = datetime(2026, 1, day)
     mod.db.session.commit()
-    with client.session_transaction() as sess:
-        sess.update(sort_by='board_number', order='asc')
+    manual = client.get('/?sort_by=board_number&order=asc').text
+    assert manual.index('164076') < manual.index('164077')
+    html = client.get('/').text
+    assert html.index('164077') < html.index('164076')
     data = refresh(client).get_json()
     assert (data['sort_by'], data['order']) == ('created_at', 'desc')
     assert data['tasks_html'].index('164077') < data['tasks_html'].index('164076')
