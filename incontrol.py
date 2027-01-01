@@ -2971,16 +2971,19 @@ class IncontrolOutbox:
             actor_id = current_user.id
             with self.app.app_context():
                 self.process(mail, actor_id, park)
+        warning = None
         if remote:
             if self.slots.acquire(blocking=False):
                 try:
                     self.executor.submit(self.background, remote, current_user.id, park, options)
                 except RuntimeError:
                     self.slots.release()
-                    flash('Не удалось запустить отправку в InControl.', 'warning')
+                    warning = 'Не удалось запустить отправку в InControl.'
             else:
-                flash('Все обработчики InControl заняты. Повторите позже.', 'warning')
-        flash('Обновите страницу для проверки результата отправки.', 'info')
+                warning = 'Все обработчики InControl заняты. Повторите позже.'
+        if request.accept_mimetypes.best == 'application/json':
+            return jsonify(warning=warning), 202
+        flash(warning or 'Обновите страницу для проверки результата отправки.', 'warning' if warning else 'info')
         return redirect(url_for('incontrol_pending'))
 
     def background(self, ids, user_id, park, options):
@@ -3210,8 +3213,22 @@ class IncontrolOutbox:
 
     def page(self):
         """Показать список незавершённых отписок выбранного парка."""
+        park = self.selected_park()
+        live = request.args.get('live') == '1'
+        if live and (request.args.get('park') != (park or '') or request.args.get('user') != current_user.get_id()):
+            abort(409)
         closures = self.pending_closures()
         services = {entry.service for entries in closures for entry in entries}
+        active = False
+        for group in closures:
+            group[0].row_version = digest([
+                (item.id, item.delivery, item.delivery_note, str(item.attempted_at), bool(self.busy(item)))
+                for item in group
+            ])
+            active = active or any(self.busy(item) or item.delivery == 'mail' for item in group)
+        version = digest([group[0].row_version for group in closures])
+        if live and request.args.get('version') == version:
+            return jsonify(version=version, active=active)
         for group in closures:
             for entry in group:
                 entry.sending = self.busy(entry)
@@ -3227,8 +3244,11 @@ class IncontrolOutbox:
                 ))
                 if entry.interactive:
                     entry.can_send = False
-        return render_template('incontrol_pending.html', closures=closures, services=services,
-                               park=self.selected_park())
+        context = dict(closures=closures, services=services, park=park, version=version, active=active)
+        if live:
+            count = len({group[0].task_id for group in closures})
+            return jsonify(version=version, active=active, count=count, html=render_template('_pending_list.html', **context))
+        return render_template('incontrol_pending.html', **context)
 
     def count(self):
         """Учитывать каждую заявку один раз независимо от числа сервисов и писем."""

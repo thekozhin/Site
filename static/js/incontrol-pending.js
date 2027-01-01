@@ -14,6 +14,18 @@
         link.hidden = count === 0;
     }
 
+    function publish(count) {
+        cached = {count, at: Date.now()};
+        display(count);
+        try {
+            localStorage.setItem(cacheKey, JSON.stringify(cached));
+        } catch (_) {
+            // Используем копию в памяти вкладки.
+        }
+    }
+
+    document.addEventListener('pending-count', event => publish(event.detail));
+
     function readCache() {
         try {
             const shared = JSON.parse(localStorage.getItem(cacheKey));
@@ -52,13 +64,7 @@
             if (!response.ok || response.redirected) return;
             const {count} = await response.json();
             if (!Number.isInteger(count) || count < 0) return;
-            cached = {count, at: Date.now()};
-            display(count);
-            try {
-                localStorage.setItem(cacheKey, JSON.stringify(cached));
-            } catch (_) {
-                // Используем копию в памяти вкладки.
-            }
+            if (cached === entry) publish(count);
         } catch (_) {
             // При сбое оставляем последний известный счётчик.
         } finally {

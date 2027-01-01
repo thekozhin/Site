@@ -463,3 +463,41 @@ def test_send_only_remaining_service_for_selected_closure(completion, monkeypatc
     assert client.post('/incontrol/pending/send', data={'park': PARK, 'closure_id': other.id}).status_code == 302
     outbox.process.assert_not_called()
     executor.submit.assert_called_once()
+
+
+def test_live_delivery_keeps_row_until_both_services_confirm(completion, monkeypatch):
+    mod, client, task_id = completion
+    outbox = mod.incontrol_outbox
+    monkeypatch.setattr(outbox, 'executor', Mock())
+    monkeypatch.setattr(outbox, 'slots', Mock())
+    monkeypatch.setattr(outbox, 'process', Mock())
+    fields = dict(park=PARK, task_id=task_id, board_number='164076', completed_at=utcnow(),
+                  closed_by='Тест', description='Ремонт', completed_work='Готов', is_reject=False)
+    mail = outbox.model(service='yandex_mail', **fields)
+    remote = outbox.model(service='incontrol', **fields)
+    mod.db.session.add_all([mail, remote])
+    mod.db.session.commit()
+    url = '/incontrol/pending'
+    params = dict(live=1, user=str(mod.User.query.one().id), park=PARK)
+    assert client.get(url, query_string={**params, 'park': '1 парк'}).status_code == 409
+    assert client.get(url, query_string={**params, 'user': '999'}).status_code == 409
+    initial = client.get(url, query_string=params).json
+    assert initial['count'] == 1 and not initial['active']
+    assert 'pending-delivery.js' in client.get(url).text
+    result = client.post(url + '/send', data={'park': PARK, 'closure_id': remote.id},
+                         headers={'Accept': 'application/json'})
+    assert result.status_code == 202 and result.json == {'warning': None}
+    params['version'] = initial['version']
+    mail.delivery, mail.delivery_note = 'mail', 'В очереди Яндекс Почты'
+    remote.reported_at = utcnow()
+    mod.db.session.commit()
+    partial = client.get(url, query_string=params).json
+    assert partial['count'] == 1 and partial['active']
+    assert 'В очереди Яндекс Почты' in partial['html'] and 'InControl' not in partial['html']
+    params['version'] = partial['version']
+    assert 'html' not in client.get(url, query_string=params).json
+    mail.reported_at = utcnow()
+    mod.db.session.commit()
+    final = client.get(url, query_string=params).json
+    assert final['count'] == 0 and not final['active']
+    assert 'заявок на отписку нет' in final['html'] and '164076' not in final['html']
