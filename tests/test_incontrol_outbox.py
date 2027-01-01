@@ -263,3 +263,124 @@ def test_after_personal_outage_only_the_submitted_result_can_be_recorded(rejecti
     mod.db.session.expire_all()
     assert task.status == 'completed'
     assert mod.incontrol_outbox.model.query.one().completed_work == 'Борт на линии'
+
+
+@pytest.mark.parametrize('automatic,answered', [(True, False), (False, False), (True, True)])
+def test_pending_delivery_mail(completion, monkeypatch, automatic, answered):
+    mod, client, _ = completion
+    mail = mod.yandex_requests
+    outbox = mod.incontrol_outbox
+    monkeypatch.setenv('YANDEX_MAIL_ENABLED', '1')
+    monkeypatch.setenv('YANDEX_MAIL_ADDRESS', ADDRESS)
+    monkeypatch.setattr(mail, 'submit_reply', Mock())
+    saved_task(completion).status = 'completed'
+    mod.db.session.commit()
+    original = fake_mail(datetime.now(MOSCOW) - timedelta(hours=3), {
+        ORIGINAL_ID: mail_message(ORIGINAL_ID, 'УА160222071'),
+    })
+    mail.import_requests(original, ADDRESS, {PARK: FOLDER}, None, apply=True)
+    task_id = mail.model.query.one().task_id
+    assert 'value="1" checked' in client.get('/settings/incontrol').text
+    client.post('/settings/incontrol', data={'action': 'closure_checks'})
+    complete((mod, client, task_id), completed_work=WORK)
+    page = client.get('/incontrol/pending').text
+    assert 'Отметить · Яндекс Почта №' not in page
+    assert 'Отправить все' in page
+    outbox.automatic('yandex_mail')
+    assert mail.model.query.one().reply_state == 'deferred'
+    client.post('/settings/incontrol', data={'action': 'closure_checks', 'yandex_mail': '1',
+                                             'automatic': str(int(automatic))})
+    outbox.automatic('yandex_mail')
+    if not automatic:
+        assert mail.model.query.one().reply_state == 'deferred'
+        response = client.post('/incontrol/pending/send', data={'park': PARK, 'service': 'yandex_mail'})
+        assert response.status_code == 302
+        mod.db.session.expire_all()
+        mail.submit_reply.assert_called_once()
+    assert mail.model.query.one().reply_state == 'pending'
+    assert outbox.model.query.filter_by(reported_at=None).count() == 2
+    original.original_answered.return_value = answered
+    mail.deliver_replies(original, ADDRESS)
+    outbox.automatic('yandex_mail')
+    mail.deliver_replies(original, ADDRESS)
+    assert original.send_reply.call_count == int(not answered)
+    assert outbox.model.query.filter_by(reported_at=None).one().service == 'incontrol'
+
+
+@pytest.mark.parametrize('otp', [False, True])
+def test_pending_incontrol_resumes_signature_and_does_not_send_twice(completion, monkeypatch, otp):
+    import incontrol
+    from test_incontrol_fulfillment import CompletedRemote
+
+    mod, client, _ = completion
+    outbox = mod.incontrol_outbox
+    remote = CompletedRemote()
+    remote.otp = otp
+    remote.tasks[10]['type_work']['work_name'] = incontrol.REPAIR_WORK_NAME
+    for item in remote.tasks.values():
+        item['serviced_object']['additional_fields'][0]['value'] = '164076'
+    monkeypatch.setenv('INCONTROL_REJECTION_ENABLED', '1')
+    monkeypatch.setattr(outbox.rejections, 'personal_client', lambda user_id: remote.client)
+    monkeypatch.setattr(incontrol, 'ensure_session', Mock())
+    monkeypatch.setattr(outbox.executor, 'submit', lambda fn, *args: fn(*args))
+    saved_task(completion).incontrol_task_id = 10
+    mod.User.query.one().full_name = 'Кожин О.Н.'
+    mod.db.session.commit()
+    client.post('/settings/incontrol', data={'action': 'closure_checks'})
+    complete(completion)
+    outbox.automatic('incontrol')
+    assert not remote.calls
+    client.post('/settings/incontrol', data={'action': 'closure_checks', 'incontrol': '1'})
+    outbox.automatic('incontrol')
+    if otp:
+        for doc_id in (100, 101):
+            mod.db.session.expire_all()
+            entry = outbox.model.query.one()
+            assert entry.delivery == 'code', entry.delivery_note
+            assert 'Подписать' in client.get('/incontrol/pending').text
+            assert client.post('/incontrol/pending/send', data={
+                'park': PARK, 'entry_id': entry.id, 'code': '1234', 'document_id': doc_id,
+            }).status_code == 302
+    mod.db.session.expire_all()
+    entry = outbox.model.query.one()
+    assert entry.reported_at and not entry.payload_encrypted, entry.delivery_note
+    assert remote.tasks[11]['additional_fields'][0]['value'] == 'Заменён узел'
+    assert remote.tasks[10]['phase']['id'] == 4
+    calls = len(remote.calls)
+    outbox.automatic('incontrol')
+    assert len(remote.calls) == calls
+
+
+def test_pending_retry_and_confirm_unbound_rejection(completion, monkeypatch):
+    import incontrol
+    from test_incontrol_rejection import Remote
+
+    mod, client, _ = completion
+    outbox = mod.incontrol_outbox
+    remote = Remote()
+    remote.tasks[10]['type_work']['work_name'] = incontrol.REPAIR_WORK_NAME
+    for item in remote.tasks.values():
+        item['serviced_object']['additional_fields'][0]['value'] = '164076'
+    monkeypatch.setenv('INCONTROL_REJECTION_ENABLED', '1')
+    monkeypatch.setattr(outbox.rejections, 'personal_client', lambda user_id: remote.client)
+    monkeypatch.setattr(incontrol, 'ensure_session', Mock(side_effect=[TimeoutError(), None, None]))
+    monkeypatch.setattr(incontrol, 'find_matching_main_tasks', lambda *args: [remote.tasks[10]])
+    monkeypatch.setattr(outbox.executor, 'submit', lambda fn, *args: fn(*args))
+    mod.User.query.one().full_name = 'Кожин О.Н.'
+    mod.db.session.commit()
+    client.post('/settings/incontrol', data={'action': 'closure_checks'})
+    complete(completion, action='reject', main_outcome='reject', completed_work='Борт на линии')
+    client.post('/settings/incontrol', data={'action': 'closure_checks', 'incontrol': '1'})
+    outbox.automatic('incontrol')
+    assert outbox.model.query.one().delivery == 'waiting'
+    outbox.automatic('incontrol')
+    entry = outbox.model.query.one()
+    assert entry.delivery == 'choose'
+    assert 'Выберите заявку' in client.get('/incontrol/pending').text
+    assert not remote.calls
+    url = '/incontrol/pending/send'
+    assert client.post(url, data={'park': '1 парк', 'entry_id': entry.id}).status_code == 409
+    assert client.post(url, data={'park': PARK, 'entry_id': entry.id, 'remote_id': '10'}).status_code == 302
+    mod.db.session.expire_all()
+    assert entry.reported_at and entry.remote_id == 10, entry.delivery_note
+    assert remote.tasks[10]['phase']['id'] == 8

@@ -37,7 +37,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from urllib3.util.retry import Retry
 
 from task_import_matching import active_repairs_for_board, manual_repair_candidates, match_imported_repair
-from yandex_mail import MAIL_TASK_AUTHOR, utcnow
+from yandex_mail import MAIL_TASK_AUTHOR, MailError, utcnow
 
 
 MOSCOW_TZ = pytz.timezone('Europe/Moscow')
@@ -984,6 +984,10 @@ def paused_closure_services():
     """Получить список интеграций, отключённых текущим пользователем для закрытия."""
     if not has_request_context():
         return ()
+    if current_user.is_authenticated:
+        preference = current_app.extensions['closure_preferences'].query.autoflush(False).filter_by(user_id=current_user.id).first()
+        if preference:
+            return tuple(name for name in ('incontrol', 'yandex_mail') if not getattr(preference, name))
     settings = session.get('closure_pauses', {})
     if settings.get('user_id') == current_user.get_id():
         return settings.get('services', ())
@@ -1001,6 +1005,15 @@ def credential_cipher():
 
 def register_incontrol_accounts(application, db):
     """Подключить модель личных учётных данных и страницу настроек."""
+    class ClosurePreferences(db.Model):
+        __tablename__ = 'closure_preferences'
+        user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+        incontrol = db.Column(db.Boolean, nullable=False, default=True)
+        yandex_mail = db.Column(db.Boolean, nullable=False, default=True)
+        automatic = db.Column(db.Boolean, nullable=False, default=True)
+
+    application.extensions['closure_preferences'] = ClosurePreferences
+
     class IncontrolAccount(db.Model):
         """Зашифрованные личные данные InControl сотрудника."""
         __tablename__ = 'incontrol_account'
@@ -1054,11 +1067,15 @@ def register_incontrol_accounts(application, db):
     def incontrol_settings():
         """Обработать сохранение, проверку или удаление личных настроек и паузы закрытия."""
         if request.method == 'POST' and request.form.get('action') == 'closure_checks':
-            session['closure_pauses'] = {
-                'user_id': current_user.get_id(),
-                'services': [service for service in ('incontrol', 'yandex_mail')
-                             if request.form.get(service) != '1'],
-            }
+            user_id = current_user.id
+            with application.app_context():
+                prefs = db.session.get(ClosurePreferences, user_id) or ClosurePreferences(user_id=user_id)
+                prefs.incontrol = request.form.get('incontrol') == '1'
+                prefs.yandex_mail = request.form.get('yandex_mail') == '1'
+                prefs.automatic = request.form.get('automatic', '1') == '1'
+                db.session.add(prefs)
+                db.session.commit()
+            session.pop('closure_pauses', None)
             flash('Настройки закрытия заявок сохранены.', 'success')
             return redirect(url_for('incontrol_settings'))
         login = ''
@@ -1149,7 +1166,8 @@ def register_incontrol_accounts(application, db):
             error = 'Настройки пока недоступны. Необходимо создать таблицу incontrol_account на сервере.'
         response = application.make_response(render_template(
             'incontrol_settings.html', incontrol_login=login, configured=configured, settings_error=error,
-            preparation=preparation, paused_services=paused_closure_services()))
+            preparation=preparation, preferences=db.session.get(ClosurePreferences, current_user.id),
+            paused_services=paused_closure_services()))
         response.headers['Cache-Control'] = 'no-store'
         return response
 
@@ -2797,12 +2815,17 @@ class IncontrolRejections:
 
 class IncontrolOutbox:
     """Список отложенных отписок в InControl и Яндекс Почте."""
-    def __init__(self, app, db, checks, rejections, mail_requests):
+    def __init__(self, app, db, checks, rejections, mail_requests, user_model):
         """Подключить модель и маршруты списка отложенных отписок."""
         self.db = db
         self.checks = checks
         self.rejections = rejections
         self.mail_requests = mail_requests
+        self.User = user_model
+        self.app = app
+        self.preferences = app.extensions['closure_preferences']
+        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='pending-closure')
+        self.slots = threading.BoundedSemaphore(4)
 
         class PendingClosure(db.Model):
             """Отписка по закрытой заявке для одного сервиса."""
@@ -2826,6 +2849,12 @@ class IncontrolOutbox:
             closed_by = db.Column(db.String(100), nullable=False)
             reported_at = db.Column(db.DateTime, nullable=True)
             reported_by = db.Column(db.String(100), nullable=True)
+            owner_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'))
+            payload_encrypted = db.Column(db.Text)
+            delivery = db.Column(db.String(16), nullable=False, server_default='waiting')
+            delivery_note = db.Column(db.String(255))
+            attempted_at = db.Column(db.DateTime)
+            claim = db.Column(db.String(32))
 
             @property
             def service_name(self):
@@ -2840,9 +2869,12 @@ class IncontrolOutbox:
         app.add_url_rule('/incontrol/pending/<int:entry_id>/reported', 'incontrol_pending_reported',
                          login_required(self.mark_reported), methods=['POST'])
 
+        app.add_url_rule('/incontrol/pending/send', 'incontrol_pending_send', login_required(self.send), methods=['POST'])
+
         @app.cli.command('init-incontrol-pending-closures')
         def init_table():
             """Создать таблицу отложенных отписок отдельной командой Flask."""
+            self.preferences.__table__.create(bind=db.engine, checkfirst=True)
             PendingClosure.__table__.create(bind=db.engine, checkfirst=True)
             print('Таблица incontrol_pending_closure готова.')
 
@@ -2858,6 +2890,276 @@ class IncontrolOutbox:
         """Выбрать незавершённые отписки выбранного парка."""
         return self.model.query.filter_by(park=self.selected_park(), reported_at=None)
 
+    @staticmethod
+    def busy(entry):
+        return entry.claim and entry.attempted_at > utcnow() - timedelta(minutes=5)
+
+    def has_active_delivery(self, task):
+        entries = self.model.query.filter_by(task_id=task.id, completed_at=task.completed_at,
+                                             reported_at=None).with_for_update().all()
+        return any(self.busy(entry) for entry in entries)
+
+    def automatic(self, service):
+        """Забрать небольшой пакет в штатном цикле соответствующего сервиса."""
+        entry, prefs = self.model, self.preferences
+        try:
+            ids = entry.query.outerjoin(prefs, entry.owner_id == prefs.user_id).filter(
+                entry.service == service, entry.reported_at.is_(None), entry.owner_id.isnot(None),
+                entry.delivery.in_(('waiting', 'running')),
+                self.db.or_(prefs.user_id.is_(None), self.db.and_(prefs.automatic, getattr(prefs, service))),
+                self.db.or_(entry.claim.is_(None), entry.attempted_at < utcnow() - timedelta(minutes=5)),
+            ).order_by(entry.attempted_at, entry.id).with_entities(entry.id).limit(20).all()
+            self.db.session.remove()
+            self.process([row.id for row in ids], deadline=time.monotonic() + 90)
+        except SQLAlchemyError:
+            self.db.session.rollback()
+            self.app.logger.error('Не удалось прочитать очередь отписок %s', service)
+
+    def send(self):
+        park = self.selected_park()
+        if not park or request.form.get('park') != park:
+            abort(409)
+        query = self.pending()
+        service = request.form.get('service', 'all')
+        if service in ('incontrol', 'yandex_mail'):
+            query = query.filter_by(service=service)
+        elif service != 'all':
+            abort(400)
+        if 'entry_id' in request.form:
+            query = query.filter_by(id=request.form.get('entry_id', type=int))
+        else:
+            query = query.filter(self.model.delivery.in_(('waiting', 'running')))
+        items = query.with_entities(self.model.id, self.model.service).all()
+        if not items and 'entry_id' in request.form:
+            abort(404)
+        options = request.form.to_dict() if 'entry_id' in request.form else {}
+        mail = [row.id for row in items if row.service == 'yandex_mail']
+        remote = [row.id for row in items if row.service == 'incontrol']
+        if mail:
+            actor_id = current_user.id
+            with self.app.app_context():
+                self.process(mail, actor_id, park)
+        if remote:
+            if self.slots.acquire(blocking=False):
+                try:
+                    self.executor.submit(self.background, remote, current_user.id, park, options)
+                except RuntimeError:
+                    self.slots.release()
+                    flash('Не удалось запустить отправку в InControl.', 'warning')
+            else:
+                flash('Все обработчики InControl заняты. Повторите позже.', 'warning')
+        flash('Обновите страницу для проверки результата отправки.', 'info')
+        return redirect(url_for('incontrol_pending'))
+
+    def background(self, ids, user_id, park, options):
+        try:
+            with self.app.app_context():
+                self.process(ids, user_id, park, options)
+        finally:
+            self.slots.release()
+
+    def process(self, ids, user_id=None, park=None, options=None, *, deadline=None):
+        for entry_id in ids:
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+            token = uuid.uuid4().hex
+            try:
+                entry = self.model.query.filter_by(id=entry_id, reported_at=None).populate_existing().with_for_update().first()
+                if not entry or self.busy(entry) or (park and entry.park != park):
+                    continue
+                if user_id is None:
+                    if not entry.owner_id or entry.delivery not in ('waiting', 'running'):
+                        continue
+                    prefs = self.db.session.get(self.preferences, entry.owner_id)
+                    if prefs and not (prefs.automatic and getattr(prefs, entry.service)):
+                        continue
+                actor = self.db.session.get(self.User, user_id or entry.owner_id)
+                if not actor or (actor.username != 'vasilev' and entry.park not in (actor.allowed_parks or [])):
+                    if user_id is None:
+                        entry.delivery, entry.delivery_note = 'review', 'У сотрудника больше нет доступа к парку.'
+                        self.db.session.commit()
+                    continue
+                task = self.db.session.get(self.checks.Task, entry.task_id)
+                if not task or task.status != 'completed' or (
+                    task.completed_at, task.park, task.board_number, task.completed_work, bool(task.reject)
+                ) != (entry.completed_at, entry.park, entry.board_number, entry.completed_work, entry.is_reject):
+                    entry.delivery, entry.delivery_note = 'review', 'Данные закрытия изменились. Проверьте заявку вручную.'
+                    self.db.session.commit()
+                    continue
+                entry.attempted_at = utcnow()
+                if entry.service == 'yandex_mail':
+                    if entry.delivery in ('review', 'mail'):
+                        continue
+                    self.queue_mail(entry, immediate=user_id is not None)
+                    continue
+                if entry.payload_encrypted and entry.owner_id != actor.id:
+                    continue
+                if not self.checks.enabled() or not self.rejections.enabled() or not self.rejections.park_enabled(entry.park):
+                    entry.delivery_note = 'Автоматическое закрытие InControl отключено.'
+                    self.db.session.commit()
+                    continue
+                entry.claim, entry.delivery, entry.delivery_note = token, 'running', 'Проверяем InControl…'
+                entry.owner_id = actor.id
+                self.db.session.commit()
+                self.deliver_remote(entry, task, actor, token, options or {})
+            except Exception as exc:
+                self.db.session.rollback()
+                self.app.logger.warning('Отписка %s: %s', entry_id, type(exc).__name__)
+                retry = is_incontrol_unavailable(exc)
+                message = str(exc) if isinstance(exc, (RejectionError, PersonalAccountError)) else 'Не удалось подтвердить отправку. Проверьте состояние заявки.'
+                self.finish(entry_id, token, 'waiting' if retry else 'review', message[:255])
+            finally:
+                self.db.session.remove()
+
+    def mail_links(self, entry):
+        return self.mail_requests.model.query.filter_by(
+            task_id=entry.task_id, ticket_number=entry.mail_ticket_number,
+            park=entry.park, board_number=entry.board_number,
+        )
+
+    def queue_mail(self, entry, immediate):
+        mail = self.mail_requests
+        if not mail.enabled():
+            entry.delivery_note = 'Почтовая интеграция отключена.'
+            self.db.session.commit()
+            return
+        links = self.mail_links(entry).with_for_update().all()
+        task_id, board = entry.task_id, entry.board_number
+        try:
+            address = mail.address_for_park(entry.park)
+        except MailError:
+            address = None
+        if not address or any(link.mailbox != address for link in links):
+            entry.delivery_note = 'Проверьте настройки почтового ящика парка.'
+        elif not links or any(link.reply_state in ('review', 'open') or (
+            link.reply_state == 'deferred' and link.reply_text != entry.completed_work
+        ) for link in links):
+            entry.delivery, entry.delivery_note = 'review', 'Проверьте исходную переписку вручную.'
+        elif all(link.reply_state in ('sent', 'answered') for link in links):
+            entry.reported_at, entry.reported_by = utcnow(), 'Яндекс Почта'
+        else:
+            for link in links:
+                if link.reply_state == 'deferred':
+                    link.reply_state = 'pending'
+                    link.reply_next_at = None
+            entry.delivery, entry.delivery_note = 'mail', 'В очереди Яндекс Почты'
+        submit = immediate and entry.delivery == 'mail'
+        self.db.session.commit()
+        if submit:
+            mail.submit_reply(task_id, board)
+
+    def mail_result(self, link):
+        if not link or not link.task_id:
+            return
+        entry = self.model.query.filter_by(task_id=link.task_id, service='yandex_mail',
+                                           mail_ticket_number=link.ticket_number, reported_at=None,
+                                           delivery='mail').with_for_update().first()
+        if entry and link.reply_error:
+            entry.delivery_note = 'Отправка не подтверждена. Почтовая служба повторит проверку.'
+        if entry and all(item.reply_state in ('sent', 'answered') for item in self.mail_links(entry).all()):
+            entry.reported_at, entry.reported_by = utcnow(), 'Яндекс Почта'
+
+    def finish(self, entry_id, token, state, note, **values):
+        if state == 'done':
+            values.update(reported_at=utcnow(), payload_encrypted=None)
+        updated = self.model.query.filter_by(id=entry_id, claim=token, reported_at=None).update(
+            dict(delivery=state, delivery_note=note, claim=None, **values), synchronize_session=False)
+        if updated:
+            self.db.session.commit()
+        else:
+            self.db.session.rollback()
+
+    def deliver_remote(self, entry, task, actor, token, options):
+        entry_id, actor_id, task_id = entry.id, actor.id, task.id
+        name = actor.full_name or actor.username
+        state = self.rejections.unpack(entry) if entry.payload_encrypted else {
+            'park': entry.park, 'board': entry.board_number, 'full_name': name,
+            'reason': entry.completed_work, 'remote_id': entry.remote_id,
+        }
+        reject = entry.is_reject
+        state['mode'] = 'reject' if reject else 'complete'
+        state['remote_id'] = state.get('remote_id') or entry.remote_id
+        work_name = closure_work_name(task)
+        not_before = maintenance_not_before(task) if work_name == SERVICE_WORK_NAME else None
+        if task.incontrol_task_id and task.incontrol_task_id != state['remote_id']:
+            raise RejectionError('Привязка InControl изменилась. Требуется сверка.')
+        client = self.rejections.personal_client(actor_id)
+        self.db.session.remove()
+
+        def save(payload):
+            updated = self.model.query.filter_by(id=entry_id, claim=token, reported_at=None).update({
+                'payload_encrypted': self.rejections.pack(payload), 'attempted_at': utcnow(),
+                'remote_id': payload.get('remote_id'),
+            }, synchronize_session=False)
+            self.db.session.commit()
+            if not updated:
+                raise RejectionError('Обработка остановлена.')
+
+        try:
+            ensure_session(client)
+            self.app.extensions['incontrol_accounts']['remember_auth'](actor_id, client)
+            self.db.session.remove()
+            if not state['remote_id']:
+                found = find_matching_main_tasks(client, state['board'], state['park'], work_name, not_before)
+                selected = options.get('remote_id')
+                candidates = [{'id': item['id'], 'description': item.get('task_description', '')} for item in found]
+                if not selected or selected not in {str(item['id']) for item in candidates}:
+                    state['candidates'] = candidates
+                    save(state)
+                    self.finish(entry_id, token, 'choose' if candidates else 'waiting',
+                                'Выберите заявку InControl.' if candidates else 'Открытая заявка InControl не найдена.')
+                    return
+                state['remote_id'] = int(selected)
+                state.pop('candidates', None)
+                save(state)
+            flow = (RejectionFlow if reject else FulfillmentFlow)(client, state, save)
+            main = flow.task(state['remote_id'])
+            if main_work_name(main) not in compatible_closure_work_names(work_name) or not matches_maintenance_date(main, not_before):
+                raise RejectionError('Тип или дата заявки InControl не совпадает.')
+            phase = normalized_name((main.get('phase') or {}).get('phase_name'))
+            if repair_return_reason(main_work_name(main), phase, (main.get('label') or {}).get('label_name')):
+                raise RejectionError('Заявка возвращена в ремонт. Проверьте состояние в InControl.')
+            if not state.get('started') and phase in ('выполнено', 'отклонено'):
+                if phase != ('отклонено' if reject else 'выполнено'):
+                    raise RejectionError('Результат в InControl отличается. Требуется сверка.')
+                result = 'done'
+            else:
+                if not state.get('started'):
+                    _, children = read_children(flow)
+                    if state.get('child_decisions'):
+                        validate_decisions(children, state['child_decisions'])
+                    elif not reject and len(children) > 1:
+                        if not options.get('decide'):
+                            state['child_plan'] = children
+                            save(state)
+                            self.finish(entry_id, token, 'plan', 'Укажите решение по каждой связанной задаче.')
+                            return
+                        decisions = decisions_from_json(json.dumps([
+                            dict(id=item['id'], action=options.get(f"action_{item['id']}"), work=options.get(f"work_{item['id']}"))
+                            for item in state['child_plan']
+                        ]))
+                        validate_decisions(children, decisions)
+                        state['child_decisions'] = decisions
+                    state['children'] = [item['id'] for item in children]
+                    save(state)
+                result = 'code'
+                if not state.get('needs_code'):
+                    result = drive_flow(flow)
+                elif options.get('document_id') == str(state['document']['id']):
+                    code = options.get('code', '').strip()
+                    if options.get('resend'):
+                        result = drive_flow(flow, 'resend')
+                    elif re.fullmatch('[0-9]{4}', code):
+                        result = drive_flow(flow, 'sign', code)
+            if result == 'done':
+                self.checks.Task.query.filter_by(id=task_id, status='completed', incontrol_task_id=None).update(
+                    {'incontrol_task_id': state['remote_id']}, synchronize_session=False)
+                self.finish(entry_id, token, 'done', None, reported_by=name, remote_id=state['remote_id'])
+            else:
+                self.finish(entry_id, token, 'code', 'Введите код подписи из письма InControl.')
+        finally:
+            client.session.close()
+
     def pending_closures(self):
         """Сгруппировать отписки разных сервисов по одной закрытой заявке."""
         entries = self.pending().order_by(self.model.completed_at.desc(), self.model.id.desc()).all()
@@ -2872,6 +3174,15 @@ class IncontrolOutbox:
         """Показать список незавершённых отписок выбранного парка."""
         closures = self.pending_closures()
         services = {entry.service for entries in closures for entry in entries}
+        for group in closures:
+            for entry in group:
+                entry.sending = self.busy(entry)
+                entry.payload = {}
+                if entry.payload_encrypted and entry.owner_id == current_user.id:
+                    try:
+                        entry.payload = self.rejections.unpack(entry)
+                    except (InvalidToken, ValueError):
+                        entry.delivery_note = 'Не удалось прочитать сохранённый процесс. Требуется ручная сверка.'
         return render_template('incontrol_pending.html', closures=closures, services=services,
                                park=self.selected_park())
 
@@ -2896,6 +3207,18 @@ class IncontrolOutbox:
         entry = self.pending().filter_by(id=entry_id).with_for_update().first()
         if entry is None:
             abort(404)
+        if entry.delivery == 'mail':
+            links = self.mail_links(entry).with_for_update().all()
+            if links and all(link.reply_state in ('pending', 'answered', 'sent') for link in links):
+                for link in links:
+                    if link.reply_state == 'pending':
+                        link.reply_state = 'deferred'
+                entry.delivery = 'review'
+        if self.busy(entry) or entry.delivery == 'mail':
+            flash('Отправка уже запущена. Обновите страницу позже.', 'warning')
+            return redirect(url_for('incontrol_pending'))
+        entry.payload_encrypted = None
+        entry.claim = None
         entry.reported_at = utcnow()
         entry.reported_by = current_user.full_name or current_user.username
         if entry.service == 'yandex_mail':
@@ -2978,7 +3301,8 @@ class IncontrolOutbox:
         remote_id = task.incontrol_task_id
         if run_id:
             remote_id = payload.get('remote_id') or remote_id or payload.get('selected_id')
-        self._stage(task, completed_at, completed_work, is_reject, remote_id=remote_id, child_details=details)
+        self._stage(task, completed_at, completed_work, is_reject, remote_id=remote_id, child_details=details,
+                    payload=payload if payload.get('started') or payload.get('child_decisions') else None)
 
     def stage_mail_closure(self, task, completed_at, completed_work, is_reject, ticket_number):
         """Записать ручную отписку по письму при отключённой автоотправке."""
@@ -2986,16 +3310,23 @@ class IncontrolOutbox:
 
     def stage_mail_review(self, task, link):
         """Добавить почтовый ответ, который требует ручной сверки."""
-        if self.model.query.filter_by(task_id=task.id, service='yandex_mail',
-                                      mail_ticket_number=link.ticket_number, reported_at=None).first() is None:
+        entry = self.model.query.filter_by(task_id=task.id, service='yandex_mail',
+                                           mail_ticket_number=link.ticket_number, reported_at=None).first()
+        if entry and entry.delivery == 'mail':
+            entry.delivery, entry.delivery_note = 'review', 'Проверьте переписку вручную.'
+        if entry is None:
             self._stage(task, task.completed_at, link.reply_text, bool(task.reject), service='yandex_mail',
                         mail_ticket_number=link.ticket_number, closed_by=task.author_closed or 'Система')
 
     def _stage(self, task, completed_at, completed_work, is_reject, *, service='incontrol',
-               remote_id=None, child_details=None, mail_ticket_number=None, closed_by=None):
+               remote_id=None, child_details=None, mail_ticket_number=None, closed_by=None, payload=None):
         """Добавить запись отписки в текущую транзакцию закрытия."""
         self.db.session.add(self.model(
             task_id=task.id, remote_id=remote_id, service=service, mail_ticket_number=mail_ticket_number,
+            owner_id=None if closed_by else current_user.id,
+            payload_encrypted=self.rejections.pack(payload) if payload else None,
+            delivery='review' if closed_by else 'waiting',
+            delivery_note='Проверьте переписку вручную.' if closed_by else None,
             park=task.park, board_number=task.board_number, description=task.description,
             completed_work=completed_work, child_details=child_details, is_reject=is_reject,
             completed_at=completed_at.replace(tzinfo=None),
@@ -3028,7 +3359,7 @@ def _incontrol_board_key(value):
 
 class IncontrolIntegration:
     """Точки подключения InControl к локальным заявкам и планировщику."""
-    def __init__(self, application, db, task_model, car_model, electric_bus_model, mail_requests, run_locked_job, schedule_model):
+    def __init__(self, application, db, task_model, car_model, electric_bus_model, mail_requests, run_locked_job, schedule_model, user_model):
         """Связать модели, маршруты, фоновую проверку и отписку с приложением."""
         self.application = application
         self.db = db
@@ -3080,7 +3411,7 @@ class IncontrolIntegration:
             application, db, task_model, self.checks, self.personal_client,
             lambda: os.getenv('INCONTROL_REJECTION_ENABLED', '0') == '1',
         )
-        self.outbox = IncontrolOutbox(application, db, self.checks, self.rejections, mail_requests)
+        self.outbox = IncontrolOutbox(application, db, self.checks, self.rejections, mail_requests, user_model)
 
         application.context_processor(self.completion_options)
         application.add_template_filter(plain_completed_work, 'completed_work_text')
@@ -3108,6 +3439,7 @@ class IncontrolIntegration:
         result = self.create_tasks_from_incontrol(open_by_org=open_by_org)
         record_result('create_tasks_from_incontrol', result)
         self.refresh_incontrol_statuses(open_by_org=open_by_org)
+        self.outbox.automatic('incontrol')
         return result
 
     def run_scheduled_sync(self, record_result):
@@ -3361,6 +3693,8 @@ class IncontrolIntegration:
         if run and run.remote_id not in (None, remote_id):
             return False
         if task.incontrol_task_id is None and (run is None or run.remote_id != remote_id):
+            return False
+        if self.outbox.has_active_delivery(task):
             return False
         self.clear_closure_checks(task_id)
         task.incontrol_task_id = remote_id

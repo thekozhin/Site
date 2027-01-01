@@ -2162,6 +2162,9 @@ def return_completed_task(task_id):
         flash('По этому борту уже есть заявка в ремонте.', 'warning')
         return redirect(archive)
 
+    if incontrol_outbox.has_active_delivery(task):
+        flash('Идёт отправка в InControl. Дождитесь завершения и повторите возврат.', 'warning')
+        return redirect(archive)
     incontrol_integration.clear_closure_checks(task.id)
     incontrol_outbox.model.query.filter_by(
         task_id=task.id, completed_at=task.completed_at, reported_at=None,
@@ -7023,7 +7026,7 @@ yandex_requests = YandexRequests(
     incontrol_import_parks=lambda: incontrol_integration.import_parks(),
 )
 
-incontrol_integration = IncontrolIntegration(application, db, Task, Car, Elcar, yandex_requests, run_locked_sync_job, TOSchedule)
+incontrol_integration = IncontrolIntegration(application, db, Task, Car, Elcar, yandex_requests, run_locked_sync_job, TOSchedule, User)
 completion_checks = incontrol_integration.checks
 incontrol_outbox = incontrol_integration.outbox
 

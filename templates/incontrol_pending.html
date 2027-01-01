@@ -4,7 +4,6 @@
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 my-3">
     <div>
         <h1 class="h4 mb-0">К отписке</h1>
-        {% if park %}<p class="small text-muted mb-0 mt-1">{{ park }}</p>{% endif %}
     </div>
     {% if closures %}
     <a class="btn btn-outline-success" href="{{ url_for('incontrol_pending_export') }}">
@@ -13,15 +12,18 @@
     {% endif %}
 </div>
 {% if closures %}
-{% if 'incontrol' in services %}
-<p class="text-muted small">Перед отпиской проверьте состояние заявки в InControl. Часть действий могла сохраниться до сбоя.</p>
-{% endif %}
-{% if 'yandex_mail' in services %}
-<p class="text-muted small">Проверьте исходную переписку в Яндекс Почте. Если ответа ещё нет, отправьте его. Затем отметьте отписку в списке.</p>
-{% endif %}
+<form method="post" action="{{ url_for('incontrol_pending_send') }}" class="d-flex flex-wrap gap-2 mb-2">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="park" value="{{ park }}">
+    <button class="btn btn-primary" name="service" value="all">Отправить все</button>
+    {% if 'incontrol' in services %}<button class="btn btn-outline-primary" name="service" value="incontrol">Отправить в InControl</button>{% endif %}
+    {% if 'yandex_mail' in services %}<button class="btn btn-outline-primary" name="service" value="yandex_mail">Ответить в Яндекс Почте</button>{% endif %}
+    <a class="btn btn-outline-secondary" href="{{ url_for('incontrol_pending') }}">Обновить</a>
+</form>
+<p class="small text-muted">Кнопки отправляют ожидающие ответы выбранного парка даже при отключённой автоматике. Перед ручной отметкой проверьте результат в сервисе.</p>
 <div class="table-responsive">
     <table class="table table-hover align-middle">
-        <thead><tr><th scope="col">Борт</th><th scope="col">Окончание (МСК)</th><th scope="col">Описание и отписка</th><th scope="col">Отметка</th></tr></thead>
+        <thead><tr><th scope="col">Борт</th><th scope="col">Окончание (МСК)</th><th scope="col">Описание и отписка</th><th scope="col">Действия</th></tr></thead>
         <tbody>
         {% for entries in closures %}
         {% set entry = entries[0] %}
@@ -44,10 +46,46 @@
             </td>
             <td>
                 {% for record in entries %}
+                <div class="small mb-1">{{ record.service_name }} · {{ record.delivery_note or 'Ожидает отправки' }}</div>
+                {% if not record.sending %}
+                {% if record.payload_encrypted and record.owner_id != current_user.id %}
+                <div class="small text-muted">Продолжить может только сотрудник, начавший отправку.</div>
+                {% elif record.delivery != 'mail' and not (record.service == 'yandex_mail' and record.delivery == 'review') %}
+                <form class="mb-1" method="post" action="{{ url_for('incontrol_pending_send') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="park" value="{{ park }}">
+                    <input type="hidden" name="entry_id" value="{{ record.id }}">
+                    {% if record.payload.needs_code %}
+                    <input type="hidden" name="document_id" value="{{ record.payload.document.id }}">
+                    <input class="form-control form-control-sm mb-1" name="code" aria-label="Код подписи" placeholder="Код из письма" inputmode="numeric" pattern="[0-9]{4}" required>
+                    <button class="btn btn-sm btn-primary">Подписать</button>
+                    <button class="btn btn-sm btn-link" name="resend" value="1" formnovalidate>Запросить новый код</button>
+                    {% else %}
+                    {% if record.payload.candidates %}
+                    <select name="remote_id" class="form-select form-select-sm mb-1" aria-label="Заявка InControl" required>
+                        <option value="">Выберите заявку</option>
+                        {% for item in record.payload.candidates %}<option value="{{ item.id }}">№{{ item.id }} {{ item.description }}</option>{% endfor %}
+                    </select>
+                    {% elif record.payload.child_plan and not record.payload.child_decisions and not record.is_reject %}
+                    <input type="hidden" name="decide" value="1">
+                    {% for child in record.payload.child_plan %}
+                    <label class="small">№{{ child.id }} {{ child.title }} ({{ child.phase }})
+                        <select name="action_{{ child.id }}" class="form-select form-select-sm" required>
+                            <option value="">Решение</option><option value="complete">Выполнено</option><option value="reject">Отклонено</option>
+                        </select>
+                    </label>
+                    <textarea class="form-control form-control-sm mb-1" name="work_{{ child.id }}" aria-label="Работы или причина отклонения" required>{{ child.existing_work or record.completed_work }}</textarea>
+                    {% endfor %}
+                    {% endif %}
+                    <button class="btn btn-sm btn-outline-primary">Отправить · {{ record.service_name }}</button>
+                    {% endif %}
+                </form>
+                {% endif %}
                 <form class="mb-1" method="post" action="{{ url_for('incontrol_pending_reported', entry_id=record.id) }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit" class="btn btn-sm btn-outline-success">{{ 'Отметить как отписанную' if entries|length == 1 else 'Отметить · ' ~ record.service_name ~ (' №' ~ record.mail_ticket_number if record.mail_ticket_number else '') }}</button>
+                    <button type="submit" class="btn btn-sm btn-outline-success">{{ 'Отметить как отписанную' if entries|length == 1 else 'Отметить · ' ~ record.service_name }}</button>
                 </form>
+                {% endif %}
                 {% endfor %}
             </td>
         </tr>

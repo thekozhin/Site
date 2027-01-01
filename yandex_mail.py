@@ -1375,7 +1375,7 @@ class YandexRequests:
         """После коммита запустить почтовый ответ и сообщить о состоянии очереди."""
         if queued:
             if paused:
-                flash('Автоотправка в Яндекс Почту приостановлена. Письмо сохранено в «К отписке» для ручного ответа.', 'success')
+                flash('Автоотправка в Яндекс Почту приостановлена. Письмо сохранено в «К отписке» для ручного ответа или отправки после включения сервиса.', 'success')
             else:
                 self.submit_reply(task_id, board_number)
                 flash(f'Письма Яндекс Почты в очереди на ответ: {len(queued)}.', 'success')
@@ -1384,6 +1384,7 @@ class YandexRequests:
 
     def run_cycle(self, record_result):
         """Обработать очередь, импортировать письма и обновить индекс для сверки."""
+        self.outbox.automatic('yandex_mail')
         self.run(replies_only=True)
         result = self.run(import_only=True)
         if self.additional_enabled():
@@ -2077,9 +2078,12 @@ class YandexRequests:
         link = self.model
         if state in SENT_STEPS:
             values['reply_sent_at'] = func.coalesce(link.reply_sent_at, attempted_at)
-        link.query.filter(link.message_key == message_key, link.reply_state.in_(expected_states)).update(
+        updated = link.query.filter(link.message_key == message_key, link.reply_state.in_(expected_states)).update(
             values, synchronize_session=False,
         )
+        if updated and (error or state in ('answered', 'sent')):
+            self.db.session.expire_all()
+            self.outbox.mail_result(self.db.session.get(link, message_key))
         self.db.session.commit()
         self.db.session.remove()
 

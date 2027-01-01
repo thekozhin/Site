@@ -34,6 +34,12 @@
       <input id="replyYandexMail" class="form-check-input" type="checkbox" name="yandex_mail" value="1" {% if 'yandex_mail' not in paused_services %}checked{% endif %}>
       <label class="form-check-label" for="replyYandexMail">Отправлять ответ в Яндекс Почте при закрытии</label>
     </div>
+    <div class="form-check form-switch">
+      <input id="autoPending" class="form-check-input" type="checkbox" name="automatic" value="1" {% if not preferences or preferences.automatic %}checked{% endif %}>
+      <input type="hidden" name="automatic" value="0">
+      <label class="form-check-label" for="autoPending">Автоматически отправлять мои отложенные ответы</label>
+      <div class="form-text">После включения сервиса очередь «К отписке» обрабатывается при синхронизации. Настройки сохраняются для вашего аккаунта.</div>
+    </div>
     <div class="d-flex flex-wrap gap-2">
       <button type="submit" class="btn btn-primary">Применить</button>
     </div>
