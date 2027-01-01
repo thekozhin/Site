@@ -15,7 +15,7 @@ from incontrol import (
     ALLOWED_WORK_NAMES, IncontrolError, board_of, format_child_description, linked_task_ids, park_to_org,
 )
 from task_import_matching import covers_repair_defects
-from yandex_mail import MOSCOW
+from yandex_mail import MOSCOW, SENT_STEPS
 
 
 MAX_UPLOAD = 4 * 1024 * 1024
@@ -106,7 +106,7 @@ def database_evidence(db, task_model, mail_model, run_model, park, boards, cutof
         mail_model.reply_sent_at,
     ).join(mail_model, mail_model.task_id == tasks.id)).filter(
         mail_model.park == park, mail_model.board_number == tasks.board_number,
-        mail_model.reply_state.in_(('sent', 'answered', 'sent_copy', 'sent_mark')),
+        mail_model.reply_state.in_(('sent', 'answered', *SENT_STEPS)),
         mail_model.reply_sent_at <= cutoff_utc,
     ):
         received = revised or received

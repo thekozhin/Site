@@ -44,7 +44,7 @@
                 {% if record.remote_id %}<div class="small text-muted">InControl №{{ record.remote_id }}</div>{% endif %}
                 {% if record.mail_ticket_number %}<div class="small text-muted">Яндекс Почта №{{ record.mail_ticket_number }}</div>{% endif %}
                 {% endfor %}
-                <div class="mt-1" style="white-space: pre-wrap; overflow-wrap: anywhere"><strong>{{ 'Отклонено' if entry.is_reject else 'Выполнено' }}</strong> {{ entry.completed_work }}</div>
+                <div class="mt-1" style="white-space: pre-wrap; overflow-wrap: anywhere"><strong>{{ 'Отклонено' if entry.is_reject else 'Выполнено' }}</strong> {{ entry.reply_text }}</div>
                 {% for details in entries|map(attribute='child_details')|select|unique %}
                 <details class="mt-1"><summary>Связанные задачи</summary><div style="white-space: pre-wrap; overflow-wrap: anywhere">{{ details }}</div></details>
                 {% endfor %}

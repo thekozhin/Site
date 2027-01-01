@@ -1710,8 +1710,7 @@ class FulfillmentFlow(RejectionFlow):
         self.remember(children=links,child_services_fields=child_fields,report_types=types)
         return main,children
 
-    @staticmethod
-    def comment_plan(main, values):
+    def comment_plan(self, main, values):
         """Определить, куда записать сводку услуг основной заявки."""
         texts=[]
         for value in values:
@@ -1724,6 +1723,9 @@ class FulfillmentFlow(RejectionFlow):
         if not texts:
             return None
         text=texts[0] if len(texts)==1 else '\n'.join('- '+value for value in texts)
+        stamp = self.state.get('ready_stamp')
+        if stamp and not text.endswith(stamp):
+            text += ' ' + stamp
         fields=[field for field in main.get('additional_fields', [])
                 if normalized_name(field.get('field_name')) == 'комментарий']
         if not fields and normalized_name((main.get('type_work') or {}).get('work_name')) == 'заявка на ремонт с линии':
@@ -2856,6 +2858,23 @@ class IncontrolOutbox:
             attempted_at = db.Column(db.DateTime)
             claim = db.Column(db.String(32))
 
+            repair_note = db.relationship(
+                'TaskRepairNote', primaryjoin='foreign(PendingClosure.task_id) == TaskRepairNote.task_id',
+                viewonly=True, uselist=False,
+            )
+
+            @property
+            def ready_stamp(self):
+                note = self.repair_note
+                ready = note.saved_at if note and note.ready and note.saved_at <= self.completed_at else self.completed_at
+                return ready.strftime('%d.%m.%Y %H:%M')
+
+            @property
+            def reply_text(self):
+                if self.is_reject or self.completed_work.rstrip().endswith(self.ready_stamp):
+                    return self.completed_work
+                return f'{self.completed_work.rstrip()} {self.ready_stamp}'
+
             @property
             def service_name(self):
                 """Вернуть отображаемое имя сервиса для отложенной отписки."""
@@ -3040,6 +3059,7 @@ class IncontrolOutbox:
         else:
             for link in links:
                 if link.reply_state == 'deferred':
+                    link.reply_text = entry.reply_text
                     link.reply_state = 'pending'
                     link.reply_next_at = None
             entry.delivery, entry.delivery_note = 'mail', 'В очереди Яндекс Почты'
@@ -3077,6 +3097,9 @@ class IncontrolOutbox:
             'reason': entry.completed_work, 'remote_id': entry.remote_id,
         }
         reject = entry.is_reject
+        if not reject and not state.get('started'):
+            state['ready_stamp'] = entry.ready_stamp
+            state['reason'] = entry.reply_text
         state['mode'] = 'reject' if reject else 'complete'
         state['remote_id'] = state.get('remote_id') or entry.remote_id
         work_name = closure_work_name(task)
@@ -3162,7 +3185,9 @@ class IncontrolOutbox:
 
     def pending_closures(self):
         """Сгруппировать отписки разных сервисов по одной закрытой заявке."""
-        entries = self.pending().order_by(self.model.completed_at.desc(), self.model.id.desc()).all()
+        entries = self.pending().options(self.db.selectinload(self.model.repair_note)).order_by(
+            self.model.completed_at.desc(), self.model.id.desc(),
+        ).all()
         closures = {}
         for entry in entries:
             key = (entry.board_number, entry.task_id, entry.completed_at, entry.description,
@@ -3247,7 +3272,7 @@ class IncontrolOutbox:
             services = '\n'.join(dict.fromkeys(record.service_name for record in entries))
             mail_tickets = '\n'.join(dict.fromkeys(record.mail_ticket_number for record in entries if record.mail_ticket_number))
             sheet.append([entry.board_number, entry.park, entry.task_id, remote, entry.completed_at.replace(microsecond=0),
-                          entry.description, entry.completed_work, 'Отклонено' if entry.is_reject else 'Выполнено',
+                          entry.description, entry.reply_text, 'Отклонено' if entry.is_reject else 'Выполнено',
                           entry.closed_by, child_details or None, services, mail_tickets or None])
             for cell in sheet[sheet.max_row]:
                 cell.alignment = Alignment(wrap_text=True, vertical='top')

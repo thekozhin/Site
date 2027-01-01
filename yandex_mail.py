@@ -1067,7 +1067,7 @@ class YandexMailOAuth:
 PILOT_FOLDERS = {'14 парк': INBOX}
 REPLY_PASS_SECONDS = 45
 RETRY_MINUTES = (1, 5, 15)
-SENT_STEPS = ('sent_copy', 'sent_mark')
+SENT_STEPS = ('sent_copy', 'sent_mark', 'answered_mark')
 MAINTENANCE_LOOKBACK = timedelta(days=1)
 REPAIR_REPLY_LOOKBACK = timedelta(days=7)
 
@@ -1610,10 +1610,10 @@ class YandexRequests:
             task.yandex_reply_lookup = True
 
     def confirm_manual_reply(self, task_id, ticket_number, reported_at):
-        """Зафиксировать ручной ответ в почтовой записи."""
+        """Поставить отметку ручного ответа и важности в очередь IMAP."""
         self.model.query.filter(self.model.task_id == task_id, self.model.ticket_number == ticket_number,
                                 self.model.reply_state.in_(('deferred', 'review'))).update({
-            'reply_state': 'answered', 'reply_sent_at': reported_at, 'reply_error': None, 'reply_next_at': None,
+            'reply_state': 'answered_mark', 'reply_sent_at': reported_at, 'reply_error': None, 'reply_next_at': None,
         }, synchronize_session=False)
 
     def reset_unsent_replies(self, task_id):
@@ -2073,10 +2073,8 @@ class YandexRequests:
                   'reply_next_at': next_at}
         if state != 'verify':
             values['reply_attempt_at'] = attempted_at
-        if state == 'answered':
-            values['reply_sent_at'] = attempted_at
         link = self.model
-        if state in SENT_STEPS:
+        if state == 'answered' or state in SENT_STEPS:
             values['reply_sent_at'] = func.coalesce(link.reply_sent_at, attempted_at)
         updated = link.query.filter(link.message_key == message_key, link.reply_state.in_(expected_states)).update(
             values, synchronize_session=False,
@@ -2145,14 +2143,16 @@ class YandexRequests:
             error = _error_summary(exc)
             stage = 'копия в отправленных' if state == 'sent_copy' else 'отметка на исходном письме'
             self._retry_reply(link, state, error)
-            self.app.logger.warning('yandex-mail: борт=%s, task=%s, SMTP принял ответ, сбой IMAP (%s): %s',
-                                    link.board_number, link.task_id, stage, error)
+            outcome = 'ответ уже есть' if state == 'answered_mark' else 'SMTP принял ответ'
+            self.app.logger.warning('yandex-mail: борт=%s, task=%s, %s, сбой IMAP (%s): %s',
+                                    link.board_number, link.task_id, outcome, stage, error)
             return
         if state == 'sent_copy':
             self._set_reply_state(message_key, 'sent_mark', expected_states=(state,))
             self._recover_sent(mail, message_key, 'sent_mark')
         else:
-            self._set_reply_state(message_key, 'sent', expected_states=(state,))
+            final = 'answered' if state == 'answered_mark' else 'sent'
+            self._set_reply_state(message_key, final, expected_states=(state,))
 
     def _stage_review(self, link, *, expected_state, error):
         """Перевести спорную доставку в список для ручной проверки."""
@@ -2195,7 +2195,8 @@ class YandexRequests:
             return
         original_answered = mail.original_answered(link.folder, link.message_id, link.received_at, uid_hint=link.original_uid_hint)
         if original_answered or mail.has_reply(link.message_id, link.received_at):
-            self._set_reply_state(link.message_key, 'answered', expected_states=expected_states)
+            self._set_reply_state(link.message_key, 'answered_mark', expected_states=expected_states)
+            self._recover_sent(mail, link.message_key, 'answered_mark')
             logger.info('yandex-mail: борт=%s, task=%s, ответ уже есть', board, task_id)
             return
         if verifying:

@@ -1282,6 +1282,8 @@ def test_completion_keeps_incontrol_check_and_sends_exact_reply(completion, monk
         copy = mail.save_sent_copy.call_args.args[0]
         assert copy['Message-ID'] == reply['Message-ID'] and copy.get_content() == reply.get_content()
         mail.mark_answered.assert_called_once_with('INBOX', ORIGINAL_ID, received.replace(tzinfo=None), uid_hint=None)
+    elif delivery == 'answered':
+        mail.mark_answered.assert_called_once_with('INBOX', ORIGINAL_ID, received.replace(tzinfo=None), uid_hint=None)
     elif delivery != 'sent_mark':
         mail.mark_answered.assert_not_called()
     if delivery == 'answered':

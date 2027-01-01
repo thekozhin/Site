@@ -10,7 +10,7 @@ from incontrol import IncontrolError
 from test_completion_checks import complete, completion, run_check, saved_task
 from test_incontrol_rejection_jobs import rejection_page
 from test_yandex_mail import ADDRESS, FOLDER, ORIGINAL_ID, PARK, WORK, fake_mail, mail_message
-from yandex_mail import MOSCOW
+from yandex_mail import MOSCOW, ImapConnectionError
 
 
 def test_outage_close_records_snapshot_and_exports_once(completion, monkeypatch):
@@ -33,7 +33,7 @@ def test_outage_close_records_snapshot_and_exports_once(completion, monkeypatch)
     response = client.get('/incontrol/pending/export')
     sheet = load_workbook(BytesIO(response.data)).active
     assert sheet['E2'].value == entry.completed_at.replace(microsecond=0)
-    assert sheet['G2'].value == '=1+1' and sheet['G2'].data_type == 's'
+    assert sheet['G2'].value == f'=1+1 {entry.completed_at:%d.%m.%Y %H:%M}' and sheet['G2'].data_type == 's'
     assert client.post(f'/incontrol/pending/{entry.id}/reported').status_code == 302
     assert client.get('/incontrol/pending/count').json == {'count': 0}
     assert entry.reported_by == 'Тест'
@@ -169,7 +169,17 @@ def test_paused_mail_uses_same_outbox_and_is_marked_independently(completion, mo
     original.send_reply.assert_not_called()
     assert client.post(f'/incontrol/pending/{mail_entry.id}/reported').status_code == 302
     assert client.get('/incontrol/pending/count').json == {'count': int(pause_incontrol)}
-    assert requests.model.query.filter_by(task_id=task_id).one_or_none().reply_state == 'answered'
+    assert requests.model.query.filter_by(task_id=task_id).one().reply_state == 'answered_mark'
+    original.mark_answered.side_effect = [ImapConnectionError('IMAP UID STORE'), None]
+    requests.deliver_replies(original, ADDRESS)
+    link = requests.model.query.filter_by(task_id=task_id).one()
+    assert link.reply_state == 'answered_mark' and link.reply_next_at
+    link.reply_next_at = utcnow() - timedelta(seconds=1)
+    mod.db.session.commit()
+    requests.deliver_replies(original, ADDRESS)
+    assert requests.model.query.filter_by(task_id=task_id).one().reply_state == 'answered'
+    assert original.mark_answered.call_count == 2
+    original.send_reply.assert_not_called()
 
 
 def test_paused_mail_clears_previous_lookup_for_unlinked_task(completion, monkeypatch):
@@ -299,13 +309,18 @@ def test_pending_delivery_mail(completion, monkeypatch, automatic, answered):
         assert response.status_code == 302
         mod.db.session.expire_all()
         mail.submit_reply.assert_called_once()
+    stamp = outbox.model.query.filter_by(service='yandex_mail').one().completed_at.strftime('%d.%m.%Y %H:%M')
     assert mail.model.query.one().reply_state == 'pending'
+    assert mail.model.query.one().reply_text == f'{WORK} {stamp}'
     assert outbox.model.query.filter_by(reported_at=None).count() == 2
     original.original_answered.return_value = answered
     mail.deliver_replies(original, ADDRESS)
     outbox.automatic('yandex_mail')
     mail.deliver_replies(original, ADDRESS)
     assert original.send_reply.call_count == int(not answered)
+    original.mark_answered.assert_called_once()
+    if not answered:
+        assert original.send_reply.call_args.args[0].get_content().rstrip().endswith(stamp)
     assert outbox.model.query.filter_by(reported_at=None).one().service == 'incontrol'
 
 
@@ -346,7 +361,9 @@ def test_pending_incontrol_resumes_signature_and_does_not_send_twice(completion,
     mod.db.session.expire_all()
     entry = outbox.model.query.one()
     assert entry.reported_at and not entry.payload_encrypted, entry.delivery_note
-    assert remote.tasks[11]['additional_fields'][0]['value'] == 'Заменён узел'
+    expected = f'Заменён узел {entry.completed_at:%d.%m.%Y %H:%M}'
+    assert remote.tasks[11]['additional_fields'][0]['value'] == expected
+    assert remote.tasks[10]['additional_fields'][-1]['value'].count(entry.ready_stamp) == 1
     assert remote.tasks[10]['phase']['id'] == 4
     calls = len(remote.calls)
     outbox.automatic('incontrol')
@@ -386,3 +403,27 @@ def test_pending_retry_and_confirm_unbound_rejection(completion, monkeypatch):
     mod.db.session.expire_all()
     assert entry.reported_at and entry.remote_id == 10, entry.delivery_note
     assert remote.tasks[10]['phase']['id'] == 8
+
+
+def test_pending_reply_uses_ready_note_once(completion):
+    mod, client, task_id = completion
+    task = saved_task(completion)
+    task.board_number = '162721'
+    task.status = 'completed'
+    task.completed_at = datetime(2027, 1, 1, 8, 10)
+    task.completed_work = 'Перезагрузка пжд, стеклоомыватель работает исправно, готов'
+    task.repair_note = mod.TaskRepairNote(ready=True, saved_at=datetime(2027, 1, 1, 7, 40),
+                                         author='Мастер', note='Готов')
+    entry = mod.incontrol_outbox.model(task_id=task_id, park=task.park, board_number=task.board_number,
+                                      completed_at=task.completed_at, completed_work=task.completed_work,
+                                      is_reject=False, description=task.description, closed_by='Тест')
+    mod.db.session.add(entry)
+    mod.db.session.commit()
+    expected = task.completed_work + ' 01.01.2027 07:40'
+    assert expected in client.get('/incontrol/pending').text
+    assert entry.reply_text == expected
+    entry.completed_work = expected
+    assert entry.reply_text == expected
+    entry.completed_work = 'Отказ'
+    entry.is_reject = True
+    assert entry.reply_text == 'Отказ'
