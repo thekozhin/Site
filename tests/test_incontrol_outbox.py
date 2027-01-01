@@ -297,7 +297,9 @@ def test_pending_delivery_mail(completion, monkeypatch, automatic, answered):
     assert 'Ожидает отправки' not in page
     assert 'Отправить · Яндекс Почта' not in page
     assert 'Уже ответили' in page
-    assert 'Отправить все' in page
+    assert page.count('>Отправить</button>') == 1
+    assert 'Отправить все' not in page
+    assert 'bi-clock' in page
     outbox.automatic('yandex_mail')
     assert mail.model.query.one().reply_state == 'deferred'
     client.post('/settings/incontrol', data={'action': 'closure_checks', 'yandex_mail': '1',
@@ -305,7 +307,12 @@ def test_pending_delivery_mail(completion, monkeypatch, automatic, answered):
     outbox.automatic('yandex_mail')
     if not automatic:
         assert mail.model.query.one().reply_state == 'deferred'
-        response = client.post('/incontrol/pending/send', data={'park': PARK, 'service': 'yandex_mail'})
+        executor = Mock()
+        monkeypatch.setattr(outbox, 'executor', executor)
+        monkeypatch.setattr(outbox, 'slots', Mock())
+        remote_id = outbox.model.query.filter_by(service='incontrol').one().id
+        response = client.post('/incontrol/pending/send', data={'park': PARK, 'closure_id': remote_id})
+        assert executor.submit.call_args.args[1] == [remote_id]
         assert response.status_code == 302
         mod.db.session.expire_all()
         mail.submit_reply.assert_called_once()
@@ -427,3 +434,32 @@ def test_pending_reply_uses_ready_note_once(completion):
     entry.completed_work = 'Отказ'
     entry.is_reject = True
     assert entry.reply_text == 'Отказ'
+
+
+def test_send_only_remaining_service_for_selected_closure(completion, monkeypatch):
+    mod, client, task_id = completion
+    outbox = mod.incontrol_outbox
+    executor = Mock()
+    monkeypatch.setattr(outbox, 'executor', executor)
+    monkeypatch.setattr(outbox, 'slots', Mock())
+    monkeypatch.setattr(outbox, 'process', Mock())
+    now = utcnow()
+    fields = dict(park=PARK, board_number='164076', completed_at=now, closed_by='Тест',
+                  description='Ремонт', completed_work='Готов', is_reject=False)
+    sent = outbox.model(task_id=task_id, service='yandex_mail', reported_at=now, **fields)
+    remote = outbox.model(task_id=task_id, service='incontrol', **fields)
+    other = outbox.model(task_id=task_id + 1, service='yandex_mail', delivery='mail',
+                         delivery_note='Отправка не подтверждена. Почтовая служба повторит проверку.', **fields)
+    mod.db.session.add_all([sent, remote, other])
+    mod.db.session.commit()
+    page = client.get('/incontrol/pending').text
+    assert page.count('>Отправить</button>') == 2
+    assert 'Отправить все' in page
+    assert f'data-bs-target="#delivery-{other.id}"' in page
+    assert 'Отправка не подтверждена. Почтовая служба повторит проверку.' in page
+    assert client.post('/incontrol/pending/send', data={'park': PARK, 'closure_id': sent.id}).status_code == 302
+    assert executor.submit.call_args.args[1] == [remote.id]
+    outbox.process.assert_not_called()
+    assert client.post('/incontrol/pending/send', data={'park': PARK, 'closure_id': other.id}).status_code == 302
+    outbox.process.assert_not_called()
+    executor.submit.assert_called_once()

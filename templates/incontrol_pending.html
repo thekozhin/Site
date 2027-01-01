@@ -4,6 +4,7 @@
 <div class="d-flex flex-wrap align-items-center gap-2 my-3" data-pending-list>
     <h1 class="h4 mb-0 me-auto">К отписке</h1>
     {% if closures %}
+    {% if closures|length > 1 %}
     <form method="post" action="{{ url_for('incontrol_pending_send') }}" class="btn-group btn-group-sm">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="park" value="{{ park }}">
@@ -17,6 +18,7 @@
         </div>
         {% endif %}
     </form>
+    {% endif %}
     <a class="btn btn-sm btn-outline-success" href="{{ url_for('incontrol_pending_export') }}">
         <i class="bi bi-file-earmark-excel" aria-hidden="true"></i> Скачать Excel
     </a>
@@ -50,19 +52,31 @@
                 {% endfor %}
             </td>
             <td>
+                {% set expanded = entries|selectattr('interactive')|list|length > 0 %}
+                <form class="d-flex align-items-center gap-1" method="post" action="{{ url_for('incontrol_pending_send') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="park" value="{{ park }}">
+                    <button class="btn btn-sm btn-primary" name="closure_id" value="{{ entry.id }}"
+                            {% if not entries|selectattr('can_send')|list %}disabled{% endif %}>Отправить</button>
+                    <button type="button" class="btn btn-sm btn-link {{ 'text-warning' if entries|selectattr('delivery_note')|list else 'text-secondary' }}"
+                            data-bs-toggle="collapse" data-bs-target="#delivery-{{ entry.id }}"
+                            aria-controls="delivery-{{ entry.id }}" aria-expanded="{{ 'true' if expanded else 'false' }}"
+                            aria-label="Статус отправки по борту {{ entry.board_number }}" title="Статус отправки">
+                        <i class="bi bi-clock fs-6" aria-hidden="true"></i>
+                    </button>
+                </form>
+                <div id="delivery-{{ entry.id }}" class="collapse{{ ' show' if expanded else '' }}">
                 {% set several_letters = entries|selectattr('mail_ticket_number')|list|length > 1 %}
                 {% for record in entries %}
-                <details class="my-1" {% if record.delivery in ('code', 'choose', 'plan') %}open{% endif %}>
-                    <summary class="small text-nowrap text-primary">{{ record.service_name }}{% if several_letters and record.mail_ticket_number %} №{{ record.mail_ticket_number }}{% endif %}
-                        {% if record.sending or record.delivery == 'mail' %}<i class="bi bi-clock" aria-label="В обработке"></i>
-                        {% elif record.delivery_note %}<i class="bi bi-exclamation-circle text-warning" aria-label="Требует внимания"></i>{% endif %}
-                    </summary>
-                    {% if record.delivery_note %}<div class="small text-muted">{{ record.delivery_note }}</div>{% endif %}
+                <div class="small mt-2">
+                    <strong>{{ record.service_name }}{% if several_letters and record.mail_ticket_number %} №{{ record.mail_ticket_number }}{% endif %}</strong>
+                    <div class="text-muted">{{ record.delivery_note or 'Ответ ещё не отправлен.' }}</div>
+                </div>
                 <div class="d-flex flex-wrap gap-1 mt-1">
                 {% if not record.sending %}
                 {% if record.payload_encrypted and record.owner_id != current_user.id %}
                 <div class="small text-muted">Продолжить может только сотрудник, начавший отправку.</div>
-                {% elif record.delivery != 'mail' and not (record.service == 'yandex_mail' and record.delivery == 'review') %}
+                {% elif record.interactive %}
                 <form class="mb-1" method="post" action="{{ url_for('incontrol_pending_send') }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="park" value="{{ park }}">
@@ -89,7 +103,7 @@
                     <textarea class="form-control form-control-sm mb-1" name="work_{{ child.id }}" aria-label="Работы или причина отклонения" required>{{ child.existing_work or record.completed_work }}</textarea>
                     {% endfor %}
                     {% endif %}
-                    <button class="btn btn-sm btn-outline-primary">Отправить</button>
+                    <button class="btn btn-sm btn-outline-primary">Продолжить</button>
                     {% endif %}
                 </form>
                 {% endif %}
@@ -99,8 +113,8 @@
                 </form>
                 {% endif %}
                 </div>
-                </details>
                 {% endfor %}
+                </div>
             </td>
         </tr>
         {% endfor %}

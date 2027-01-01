@@ -2934,24 +2934,37 @@ class IncontrolOutbox:
             self.db.session.rollback()
             self.app.logger.error('Не удалось прочитать очередь отписок %s', service)
 
+    def can_send(self, entry):
+        """Отправка всей заявки не заменяет подпись и ручную сверку письма."""
+        if self.busy(entry) or entry.delivery in ('mail', 'code', 'choose', 'plan'):
+            return False
+        if entry.service == 'yandex_mail':
+            return entry.delivery == 'waiting'
+        return not entry.payload_encrypted or entry.owner_id == current_user.id
+
     def send(self):
         park = self.selected_park()
         if not park or request.form.get('park') != park:
             abort(409)
         query = self.pending()
-        service = request.form.get('service', 'all')
-        if service in ('incontrol', 'yandex_mail'):
-            query = query.filter_by(service=service)
-        elif service != 'all':
-            abort(400)
-        if 'entry_id' in request.form:
-            query = query.filter_by(id=request.form.get('entry_id', type=int))
+        options = {}
+        if 'closure_id' in request.form:
+            # Даже если один сервис уже подтвердил ответ, обрабатываем оставшиеся
+            # записи только того же закрытия, которое было показано на странице.
+            anchor = self.model.query.filter_by(park=park, id=request.form.get('closure_id', type=int)).first_or_404()
+            group = query.filter_by(task_id=anchor.task_id, completed_at=anchor.completed_at)
+            items = [entry for entry in group if self.can_send(entry)]
+        elif 'entry_id' in request.form:
+            items = [query.filter_by(id=request.form.get('entry_id', type=int)).first_or_404()]
+            options = request.form.to_dict()
         else:
-            query = query.filter(self.model.delivery.in_(('waiting', 'running')))
-        items = query.with_entities(self.model.id, self.model.service).all()
-        if not items and 'entry_id' in request.form:
-            abort(404)
-        options = request.form.to_dict() if 'entry_id' in request.form else {}
+            service = request.form.get('service')
+            if service in ('incontrol', 'yandex_mail'):
+                query = query.filter_by(service=service)
+            elif service != 'all':
+                abort(400)
+            items = query.filter(self.model.delivery.in_(('waiting', 'running'))).with_entities(
+                self.model.id, self.model.service).all()
         mail = [row.id for row in items if row.service == 'yandex_mail']
         remote = [row.id for row in items if row.service == 'incontrol']
         if mail:
@@ -3202,12 +3215,18 @@ class IncontrolOutbox:
         for group in closures:
             for entry in group:
                 entry.sending = self.busy(entry)
+                entry.can_send = self.can_send(entry)
                 entry.payload = {}
                 if entry.payload_encrypted and entry.owner_id == current_user.id:
                     try:
                         entry.payload = self.rejections.unpack(entry)
                     except (InvalidToken, ValueError):
                         entry.delivery_note = 'Не удалось прочитать сохранённый процесс. Требуется ручная сверка.'
+                entry.interactive = bool(entry.payload.get('needs_code') or entry.payload.get('candidates') or (
+                    entry.payload.get('child_plan') and not entry.payload.get('child_decisions') and not entry.is_reject
+                ))
+                if entry.interactive:
+                    entry.can_send = False
         return render_template('incontrol_pending.html', closures=closures, services=services,
                                park=self.selected_park())
 
