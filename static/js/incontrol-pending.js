@@ -3,7 +3,7 @@
     if (!link) return;
 
     const interval = 60000;
-    const cacheKey = 'incontrol-pending:v3:' + link.dataset.countUrl;
+    const cacheKey = 'incontrol-pending:v4:' + link.dataset.countUrl;
     let cached = null;
     let loading = false;
     let refreshTimer;
@@ -81,6 +81,10 @@
         }
     }
 
+    // После ручной отметки сразу обновляем счётчик во всех вкладках.
+    if (document.querySelector('[data-pending-list]')) {
+        try { localStorage.removeItem(cacheKey); } catch (_) {}
+    }
     refresh();
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });

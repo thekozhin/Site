@@ -148,7 +148,7 @@ def test_paused_mail_uses_same_outbox_and_is_marked_independently(completion, mo
     mail_entry = queue.query.filter_by(service='yandex_mail').one()
     assert (mail_entry.task_id, mail_entry.mail_ticket_number, mail_entry.completed_work) == (task_id, 'УА160222071', WORK)
     assert queue.query.filter_by(service='incontrol').count() == int(pause_incontrol)
-    assert client.get('/incontrol/pending/count').json == {'count': 1 + int(pause_incontrol)}
+    assert client.get('/incontrol/pending/count').json == {'count': 1}
     page = client.get('/incontrol/pending').text
     assert 'УА160222071' in page
     assert page.count('<strong>164076</strong>') == 1
@@ -284,7 +284,9 @@ def test_pending_delivery_mail(completion, monkeypatch, automatic, answered):
     client.post('/settings/incontrol', data={'action': 'closure_checks'})
     complete((mod, client, task_id), completed_work=WORK)
     page = client.get('/incontrol/pending').text
-    assert 'Отметить · Яндекс Почта №' not in page
+    assert 'Ожидает отправки' not in page
+    assert 'Отправить · Яндекс Почта' not in page
+    assert 'Уже ответили' in page
     assert 'Отправить все' in page
     outbox.automatic('yandex_mail')
     assert mail.model.query.one().reply_state == 'deferred'

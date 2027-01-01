@@ -3187,14 +3187,14 @@ class IncontrolOutbox:
                                park=self.selected_park())
 
     def count(self):
-        """Посчитать открытые записи для индикатора списка отписок."""
+        """Учитывать каждую заявку один раз независимо от числа сервисов и писем."""
         if 'user' in request.args and (
             request.args['user'] != current_user.get_id()
             or request.args.get('park', '') != (self.selected_park() or '')
         ):
             return jsonify(message='Пользователь или парк изменился. Обновите страницу.'), 409
         try:
-            count = self.pending().count()
+            count = self.pending().with_entities(self.model.task_id).distinct().count()
         except SQLAlchemyError:
             self.db.session.rollback()
             return jsonify(message='Список отписок временно недоступен.'), 503
