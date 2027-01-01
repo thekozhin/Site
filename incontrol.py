@@ -2987,7 +2987,7 @@ class IncontrolOutbox:
 
     def can_send(self, entry):
         """Отправка всей заявки не заменяет подпись и ручную сверку письма."""
-        if self.busy(entry) or entry.delivery in ('mail', 'code', 'choose', 'plan'):
+        if self.busy(entry) or entry.delivery in ('mail', 'await_mail', 'code', 'choose', 'plan'):
             return False
         if entry.service == 'yandex_mail':
             return entry.delivery == 'waiting'
@@ -3051,7 +3051,7 @@ class IncontrolOutbox:
             token = uuid.uuid4().hex
             try:
                 entry = self.model.query.filter_by(id=entry_id, reported_at=None).populate_existing().with_for_update().first()
-                if not entry or self.busy(entry) or (park and entry.park != park):
+                if not entry or entry.delivery == 'await_mail' or self.busy(entry) or (park and entry.park != park):
                     continue
                 actor_id = user_id
                 if user_id is None:
@@ -3157,6 +3157,27 @@ class IncontrolOutbox:
         if entry and all(item.reply_state in ('sent', 'answered') for item in self.mail_links(entry).all()):
             entry.reported_at, entry.reported_by = utcnow(), 'Яндекс Почта'
 
+    def finish_mail_only(self, task_id):
+        """Снять проверенную пустую отписку InControl после ответа на все письма."""
+        task = self.checks.Task
+        pending = self.model
+        entry = pending.query.join(task, task.id == pending.task_id).filter(
+            pending.task_id == task_id, pending.service == 'incontrol', pending.reported_at.is_(None),
+            pending.delivery == 'await_mail', pending.remote_id.is_(None), pending.claim.is_(None),
+            task.author_open == MAIL_TASK_AUTHOR, task.incontrol_task_id.is_(None),
+            task.status == 'completed', task.completed_at == pending.completed_at,
+            task.park == pending.park, task.board_number == pending.board_number,
+        ).first()
+        if not entry:
+            return
+        links = self.mail_requests.model.query.filter_by(task_id=task_id).all()
+        if links and all(link.park == entry.park and link.board_number == entry.board_number
+                         and link.reply_state in ('sent', 'answered') and link.reply_sent_at
+                         for link in links):
+            entry.reported_at, entry.reported_by = utcnow(), 'Система'
+            entry.delivery = 'done'
+            entry.delivery_note = 'Ответ в Яндекс Почте подтверждён. Заявка в InControl не найдена.'
+
     def finish(self, entry_id, token, state, note, **values):
         if state == 'done':
             values.update(reported_at=utcnow(), payload_encrypted=None)
@@ -3175,6 +3196,10 @@ class IncontrolOutbox:
             'reason': entry.completed_work, 'remote_id': entry.remote_id,
         }
         reject = entry.is_reject
+        from_mail = (task.author_open == MAIL_TASK_AUTHOR and not task.incontrol_task_id
+                     and self.mail_requests.model.query.filter_by(
+                         task_id=task_id, park=entry.park, board_number=entry.board_number,
+                     ).first() is not None)
         if not reject and not state.get('started'):
             state['ready_stamp'] = entry.ready_stamp
             state['reason'] = entry.reply_text
@@ -3202,6 +3227,13 @@ class IncontrolOutbox:
             self.db.session.remove()
             if not state['remote_id']:
                 found = find_matching_main_tasks(client, state['board'], state['park'], work_name, not_before)
+                if not found and from_mail and not state.get('started'):
+                    # Обе стороны проверяют результат после коммита, независимо от порядка завершения.
+                    self.finish(entry_id, token, 'await_mail', 'Заявка в InControl не найдена. Ждём ответ в Яндекс Почте.',
+                                payload_encrypted=None)
+                    self.finish_mail_only(task_id)
+                    self.db.session.commit()
+                    return
                 selected = options.get('remote_id')
                 candidates = [{'id': item['id'], 'description': item.get('task_description', '')} for item in found]
                 if not selected or selected not in {str(item['id']) for item in candidates}:
@@ -3293,7 +3325,7 @@ class IncontrolOutbox:
             return jsonify(version=version, active=active)
         for group in closures:
             for entry in group:
-                entry.sending = self.busy(entry)
+                entry.sending = self.busy(entry) or entry.delivery == 'await_mail'
                 entry.can_send = self.can_send(entry)
                 entry.payload = {}
                 if entry.payload_encrypted and entry.owner_id == current_user.id:
@@ -3340,7 +3372,7 @@ class IncontrolOutbox:
                     if link.reply_state == 'pending':
                         link.reply_state = 'deferred'
                 entry.delivery = 'review'
-        if self.busy(entry) or entry.delivery == 'mail':
+        if self.busy(entry) or entry.delivery in ('mail', 'await_mail'):
             flash('Отправка уже запущена. Обновите страницу позже.', 'warning')
             return redirect(url_for('incontrol_pending'))
         entry.payload_encrypted = None

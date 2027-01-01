@@ -593,3 +593,55 @@ def test_park_incontrol_uses_enabling_operator_for_unstarted_closures(completion
     entry = outbox.model.query.one()
     assert entry.reported_at and entry.reported_by == 'Кожин О.Н.'
     assert entry.closed_by == 'Тест'
+
+
+@pytest.mark.parametrize('search', ['mail_first', 'incontrol_first', 'unavailable', 'found', 'not_mail'])
+def test_mail_only_closure_requires_successful_empty_search_and_all_replies(completion, monkeypatch, search):
+    import incontrol
+    from yandex_mail import MAIL_TASK_AUTHOR
+
+    mod, client, task_id = completion
+    mail, outbox = mod.yandex_requests, mod.incontrol_outbox
+    monkeypatch.setenv('INCONTROL_REJECTION_ENABLED', '1')
+    monkeypatch.setenv('YANDEX_MAIL_ENABLED', '1')
+    monkeypatch.setenv('YANDEX_MAIL_ADDRESS', ADDRESS)
+    monkeypatch.setattr(incontrol, 'ensure_session', Mock())
+    monkeypatch.setattr(outbox.rejections, 'personal_client', Mock())
+    lookup = Mock(return_value=[{'id': 42}] if search == 'found' else [])
+    if search == 'unavailable':
+        lookup.side_effect = TimeoutError()
+    monkeypatch.setattr(incontrol, 'find_matching_main_tasks', lookup)
+    task = saved_task(completion)
+    task.author_open = 'Приёмщик' if search == 'not_mail' else MAIL_TASK_AUTHOR
+    for i in range(2):
+        mod.db.session.add(mail.model(
+            task_id=task_id, mailbox=ADDRESS, park=PARK, board_number=task.board_number,
+            ticket_number='УА160222071', folder=FOLDER, message_key=str(i),
+            message_id=f'<request-{i}@example.org>', recipient='repair@example.org',
+            subject='Ремонт', received_at=utcnow(),
+        ))
+    mod.db.session.commit()
+    client.post('/settings/incontrol', data={'action': 'closure_checks'})
+    complete(completion, completed_work=WORK)
+    client.post('/settings/incontrol', data={'action': 'closure_checks', 'incontrol': '1', 'yandex_mail': '1'})
+    outbox.automatic('yandex_mail')
+    if search != 'mail_first':
+        outbox.automatic('incontrol')
+    mail._set_reply_state('0', 'sent_mark', expected_states=('pending',))
+    mail._set_reply_state('0', 'sent', expected_states=('sent_mark',))
+    assert outbox.model.query.filter_by(reported_at=None).count() == 2
+    mail._set_reply_state('1', 'answered', expected_states=('pending',))
+    if search == 'mail_first':
+        assert outbox.model.query.filter_by(reported_at=None).one().service == 'incontrol'
+        outbox.automatic('incontrol')
+    lookup.assert_called_once()
+    entry = outbox.model.query.filter_by(service='incontrol').one()
+    if search in ('mail_first', 'incontrol_first'):
+        assert entry.reported_at and entry.delivery == 'done'
+        assert client.get('/incontrol/pending/count').json == {'count': 0}
+        outbox.automatic('incontrol')
+        lookup.assert_called_once()
+    else:
+        assert entry.reported_at is None
+        assert entry.delivery == ('choose' if search == 'found' else 'waiting')
+    assert {item.reply_state for item in mail.model.query.all()} == {'sent', 'answered'}

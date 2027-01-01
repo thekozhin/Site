@@ -2079,10 +2079,17 @@ class YandexRequests:
         updated = link.query.filter(link.message_key == message_key, link.reply_state.in_(expected_states)).update(
             values, synchronize_session=False,
         )
+        task_id = None
         if updated and (error or state in ('answered', 'sent')):
             self.db.session.expire_all()
-            self.outbox.mail_result(self.db.session.get(link, message_key))
+            current = self.db.session.get(link, message_key)
+            self.outbox.mail_result(current)
+            if current and state in ('answered', 'sent'):
+                task_id = current.task_id
         self.db.session.commit()
+        if task_id:
+            self.outbox.finish_mail_only(task_id)
+            self.db.session.commit()
         self.db.session.remove()
 
     def _claim_reply(self, message_key, reply_text):
