@@ -26,6 +26,8 @@
   <form method="post" class="card card-body gap-2">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="action" value="closure_checks">
+    <input type="hidden" name="park" value="{{ closure_park or '' }}">
+    {% if closure_park %}<strong>{{ closure_park }}</strong>{% else %}<div>Выберите парк в меню сайта.</div>{% endif %}
     <div class="form-check form-switch">
       <input id="checkIncontrol" class="form-check-input" type="checkbox" name="incontrol" value="1" {% if 'incontrol' not in paused_services %}checked{% endif %}>
       <label class="form-check-label" for="checkIncontrol">Проверять InControl при закрытии</label>
@@ -37,11 +39,11 @@
     <div class="form-check form-switch">
       <input id="autoPending" class="form-check-input" type="checkbox" name="automatic" value="1" {% if not preferences or preferences.automatic %}checked{% endif %}>
       <input type="hidden" name="automatic" value="0">
-      <label class="form-check-label" for="autoPending">Автоматически отправлять мои отложенные ответы</label>
-      <div class="form-text">После включения сервиса очередь «К отписке» обрабатывается при синхронизации. Настройки сохраняются для вашего аккаунта.</div>
+      <label class="form-check-label" for="autoPending">Автоматически отправлять ответы по всем заявкам парка</label>
+      <div class="form-text">При следующей синхронизации включённые сервисы обработают очередь «К отписке» всех сотрудников парка. Новые отправки в InControl пойдут через ваш личный аккаунт. Отключение автоматической отправки приостановит очередь для всего парка.</div>
     </div>
     <div class="d-flex flex-wrap gap-2">
-      <button type="submit" class="btn btn-primary">Применить</button>
+      <button type="submit" class="btn btn-primary" {% if not closure_park %}disabled{% endif %}>Применить</button>
     </div>
   </form>
 </div>

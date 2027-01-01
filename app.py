@@ -2726,7 +2726,7 @@ def complete_task(task_id):
 
         is_mail_task = task.author_open == MAIL_TASK_AUTHOR
         mail_board_number = task.board_number
-        mail_paused = 'yandex_mail' in paused_closure_services()
+        mail_paused = 'yandex_mail' in paused_closure_services(task.park)
         mail_reply_queued = None
         try:
             mail_reply_queued = yandex_requests.queue_reply(task, deferred=mail_paused)
@@ -4030,7 +4030,7 @@ def eto_blocked(park):
         return 'Для выбранного парка нет подключения к InControl.'
     if not integration.rejections.enabled() or not integration.rejections.park_enabled(park):
         return 'Завершение в InControl для этого парка отключено.'
-    if 'incontrol' in paused_closure_services():
+    if 'incontrol' in paused_closure_services(park):
         return 'Завершение в InControl приостановлено в настройках.'
     if not integration.rejections.has_personal_account():
         return 'Для завершения подключите личный аккаунт InControl в настройках.'

@@ -3,6 +3,7 @@ from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
+from flask import g
 from openpyxl import load_workbook
 
 from incontrol import utcnow
@@ -501,3 +502,94 @@ def test_live_delivery_keeps_row_until_both_services_confirm(completion, monkeyp
     final = client.get(url, query_string=params).json
     assert final['count'] == 0 and not final['active']
     assert 'заявок на отписку нет' in final['html'] and '164076' not in final['html']
+
+
+def park_operator(mod, parks):
+    user = mod.User(username='park-operator', password='unused', full_name='Кожин О.Н.',
+                    allowed_parks=parks, company='Сетранс')
+    mod.db.session.add(user)
+    mod.db.session.commit()
+    client = mod.application.test_client()
+    with client.session_transaction() as sess:
+        sess.update(_user_id=str(user.id), _fresh=True, available_parks=parks, selected_park=parks[0])
+    g.pop("_login_user", None)
+    return client, user.id
+
+
+def test_other_operator_enables_mail_for_selected_park_only(completion, monkeypatch):
+    mod, author, _ = completion
+    mail, outbox = mod.yandex_requests, mod.incontrol_outbox
+    monkeypatch.setenv('YANDEX_MAIL_ENABLED', '1')
+    monkeypatch.setenv('YANDEX_MAIL_ADDRESS', ADDRESS)
+    saved_task(completion).status = 'completed'
+    mod.db.session.commit()
+    original = fake_mail(datetime.now(MOSCOW) - timedelta(hours=3), {
+        ORIGINAL_ID: mail_message(ORIGINAL_ID, 'УА160222071'),
+    })
+    mail.import_requests(original, ADDRESS, {PARK: FOLDER}, None, apply=True)
+    task_id = mail.model.query.one().task_id
+    settings = '/settings/incontrol'
+    author.post(settings, data={'action': 'closure_checks', 'automatic': '0'})
+    complete((mod, author, task_id), completed_work=WORK)
+    operator, operator_id = park_operator(mod, [PARK, '1 парк'])
+    row = outbox.model.query.filter_by(service='yandex_mail').one()
+    assert row.owner_id != operator_id
+    other = outbox.model(task_id=999, service='yandex_mail', park='1 парк', board_number='164099',
+                         description='Другая заявка', completed_work='Осмотр', is_reject=False,
+                         completed_at=row.completed_at, closed_by='Тест', owner_id=row.owner_id)
+    mod.db.session.add(other)
+    mod.db.session.commit()
+    other_id = other.id
+    data = {'action': 'closure_checks', 'park': PARK, 'yandex_mail': '1'}
+    with operator.session_transaction() as sess:
+        sess['selected_park'] = '1 парк'
+    assert operator.post(settings, data={'action': 'closure_checks', 'park': '1 парк'}).status_code == 302
+    with operator.session_transaction() as sess:
+        sess['selected_park'] = PARK
+    assert operator.post(settings, data={**data, 'park': '1 парк'}).status_code == 409
+    assert operator.post(settings, data={**data, 'automatic': '0'}).status_code == 302
+    outbox.automatic('yandex_mail')
+    assert mail.model.query.one().reply_state == 'deferred'
+    assert operator.post(settings, data=data).status_code == 302
+    outbox.automatic('incontrol')
+    assert outbox.model.query.filter_by(service='incontrol').one().attempted_at is None
+    outbox.automatic('yandex_mail')
+    assert mail.model.query.one().reply_state == 'pending'
+    assert mod.db.session.get(outbox.model, other_id).delivery == 'waiting'
+    assert mod.db.session.get(outbox.model, other_id).attempted_at is None
+    mail.deliver_replies(original, ADDRESS)
+    original.send_reply.assert_called_once()
+    assert outbox.model.query.filter_by(task_id=task_id, service='yandex_mail').one().reported_at
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_park_incontrol_uses_enabling_operator_for_unstarted_closures(completion, monkeypatch, legacy):
+    import incontrol
+    from test_incontrol_fulfillment import CompletedRemote
+
+    mod, author, _ = completion
+    outbox = mod.incontrol_outbox
+    remote = CompletedRemote()
+    remote.tasks[10]['type_work']['work_name'] = incontrol.REPAIR_WORK_NAME
+    for item in remote.tasks.values():
+        item['serviced_object']['additional_fields'][0]['value'] = '164076'
+    monkeypatch.setenv('INCONTROL_REJECTION_ENABLED', '1')
+    personal = Mock(return_value=remote.client)
+    monkeypatch.setattr(outbox.rejections, 'personal_client', personal)
+    monkeypatch.setattr(incontrol, 'ensure_session', Mock())
+    saved_task(completion).incontrol_task_id = 10
+    mod.db.session.commit()
+    author.post('/settings/incontrol', data={'action': 'closure_checks', 'automatic': '0'})
+    complete(completion)
+    if legacy:
+        outbox.model.query.one().owner_id = None
+        mod.db.session.commit()
+    operator, operator_id = park_operator(mod, [PARK])
+    assert operator.post('/settings/incontrol', data={
+        'action': 'closure_checks', 'park': PARK, 'automatic': '1', 'incontrol': '1',
+    }).status_code == 302
+    outbox.automatic('incontrol')
+    personal.assert_called_once_with(operator_id)
+    entry = outbox.model.query.one()
+    assert entry.reported_at and entry.reported_by == 'Кожин О.Н.'
+    assert entry.closed_by == 'Тест'

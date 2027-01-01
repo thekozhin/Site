@@ -980,12 +980,26 @@ class PersonalAccountError(Exception):
     pass
 
 
-def paused_closure_services():
+def park_closure_preferences(park):
+    """Последние сохранённые настройки фоновой очереди парка."""
+    model = current_app.extensions['park_closure_preferences']
+    return model.query.autoflush(False).filter_by(park=park).order_by(
+        model.saved_at.desc(), model.user_id.desc(),
+    ).first()
+
+
+def paused_closure_services(park=None):
     """Получить список интеграций, отключённых текущим пользователем для закрытия."""
     if not has_request_context():
         return ()
     if current_user.is_authenticated:
-        preference = current_app.extensions['closure_preferences'].query.autoflush(False).filter_by(user_id=current_user.id).first()
+        preference = current_app.extensions['park_closure_preferences'].query.autoflush(False).filter_by(
+            user_id=current_user.id, park=park or session.get('selected_park'),
+        ).first()
+        if preference is None:
+            preference = current_app.extensions['closure_preferences'].query.autoflush(False).filter_by(
+                user_id=current_user.id,
+            ).first()
         if preference:
             return tuple(name for name in ('incontrol', 'yandex_mail') if not getattr(preference, name))
     settings = session.get('closure_pauses', {})
@@ -1012,6 +1026,20 @@ def register_incontrol_accounts(application, db):
         yandex_mail = db.Column(db.Boolean, nullable=False, default=True)
         automatic = db.Column(db.Boolean, nullable=False, default=True)
 
+    class ParkClosurePreferences(db.Model):
+        __tablename__ = 'park_closure_preferences'
+        __table_args__ = (
+            db.Index('ix_park_closure_latest', 'park', 'saved_at', 'user_id'),
+            {'mysql_charset': 'utf8mb4', 'mysql_collate': 'utf8mb4_unicode_ci'},
+        )
+        park = db.Column(db.String(50), primary_key=True)
+        user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+        incontrol = db.Column(db.Boolean, nullable=False)
+        yandex_mail = db.Column(db.Boolean, nullable=False)
+        automatic = db.Column(db.Boolean, nullable=False)
+        saved_at = db.Column(db.BigInteger, nullable=False)
+
+    application.extensions['park_closure_preferences'] = ParkClosurePreferences
     application.extensions['closure_preferences'] = ClosurePreferences
 
     class IncontrolAccount(db.Model):
@@ -1066,17 +1094,25 @@ def register_incontrol_accounts(application, db):
     @login_required
     def incontrol_settings():
         """Обработать сохранение, проверку или удаление личных настроек и паузы закрытия."""
+        park = IncontrolOutbox.selected_park()
         if request.method == 'POST' and request.form.get('action') == 'closure_checks':
+            if not park or request.form.get('park', park) != park:
+                abort(409)
+            if current_user.username != 'vasilev' and park not in (current_user.allowed_parks or []):
+                abort(403)
             user_id = current_user.id
             with application.app_context():
-                prefs = db.session.get(ClosurePreferences, user_id) or ClosurePreferences(user_id=user_id)
+                prefs = db.session.get(ParkClosurePreferences, (park, user_id)) or ParkClosurePreferences(
+                    park=park, user_id=user_id,
+                )
+                prefs.saved_at = time.time_ns()
                 prefs.incontrol = request.form.get('incontrol') == '1'
                 prefs.yandex_mail = request.form.get('yandex_mail') == '1'
                 prefs.automatic = request.form.get('automatic', '1') == '1'
                 db.session.add(prefs)
                 db.session.commit()
             session.pop('closure_pauses', None)
-            flash('Настройки закрытия заявок сохранены.', 'success')
+            flash(f'Настройки закрытия и очереди сохранены для парка «{park}».', 'success')
             return redirect(url_for('incontrol_settings'))
         login = ''
         configured = False
@@ -1166,7 +1202,8 @@ def register_incontrol_accounts(application, db):
             error = 'Настройки пока недоступны. Необходимо создать таблицу incontrol_account на сервере.'
         response = application.make_response(render_template(
             'incontrol_settings.html', incontrol_login=login, configured=configured, settings_error=error,
-            preparation=preparation, preferences=db.session.get(ClosurePreferences, current_user.id),
+            preparation=preparation, closure_park=park,
+            preferences=park_closure_preferences(park) or db.session.get(ClosurePreferences, current_user.id),
             paused_services=paused_closure_services()))
         response.headers['Cache-Control'] = 'no-store'
         return response
@@ -1977,7 +2014,7 @@ class CompletionChecks:
 
     def paused(self, task):
         """Проверить, отключил ли пользователь InControl для данной заявки."""
-        return 'incontrol' in paused_closure_services() and (self.park_configured(task.park)
+        return 'incontrol' in paused_closure_services(task.park) and (self.park_configured(task.park)
                 or (task.park not in INCONTROL_PARKS and bool(task.incontrol_task_id)))
 
     @staticmethod
@@ -2894,6 +2931,7 @@ class IncontrolOutbox:
         def init_table():
             """Создать таблицу отложенных отписок отдельной командой Flask."""
             self.preferences.__table__.create(bind=db.engine, checkfirst=True)
+            app.extensions['park_closure_preferences'].__table__.create(bind=db.engine, checkfirst=True)
             PendingClosure.__table__.create(bind=db.engine, checkfirst=True)
             print('Таблица incontrol_pending_closure готова.')
 
@@ -2922,10 +2960,23 @@ class IncontrolOutbox:
         """Забрать небольшой пакет в штатном цикле соответствующего сервиса."""
         entry, prefs = self.model, self.preferences
         try:
-            ids = entry.query.outerjoin(prefs, entry.owner_id == prefs.user_id).filter(
-                entry.service == service, entry.reported_at.is_(None), entry.owner_id.isnot(None),
+            # Ограничиваем выборку до LIMIT, чтобы приостановленные парки не занимали пакет.
+            rule = self.app.extensions['park_closure_preferences']
+            latest = self.db.select(rule.user_id).where(rule.park == entry.park).order_by(
+                rule.saved_at.desc(), rule.user_id.desc(),
+            ).limit(1).correlate(entry).scalar_subquery()
+            ids = entry.query.outerjoin(prefs, entry.owner_id == prefs.user_id).outerjoin(
+                rule, self.db.and_(rule.park == entry.park, rule.user_id == latest),
+            ).filter(
+                entry.service == service, entry.reported_at.is_(None),
                 entry.delivery.in_(('waiting', 'running')),
-                self.db.or_(prefs.user_id.is_(None), self.db.and_(prefs.automatic, getattr(prefs, service))),
+                self.db.or_(
+                    self.db.and_(rule.automatic, getattr(rule, service)),
+                    # До первого сохранения настроек парка сохраняем прежний режим.
+                    self.db.and_(rule.user_id.is_(None), entry.owner_id.isnot(None),
+                                 self.db.or_(prefs.user_id.is_(None),
+                                             self.db.and_(prefs.automatic, getattr(prefs, service)))),
+                ),
                 self.db.or_(entry.claim.is_(None), entry.attempted_at < utcnow() - timedelta(minutes=5)),
             ).order_by(entry.attempted_at, entry.id).with_entities(entry.id).limit(20).all()
             self.db.session.remove()
@@ -3002,13 +3053,24 @@ class IncontrolOutbox:
                 entry = self.model.query.filter_by(id=entry_id, reported_at=None).populate_existing().with_for_update().first()
                 if not entry or self.busy(entry) or (park and entry.park != park):
                     continue
+                actor_id = user_id
                 if user_id is None:
-                    if not entry.owner_id or entry.delivery not in ('waiting', 'running'):
+                    if entry.delivery not in ('waiting', 'running'):
                         continue
-                    prefs = self.db.session.get(self.preferences, entry.owner_id)
-                    if prefs and not (prefs.automatic and getattr(prefs, entry.service)):
-                        continue
-                actor = self.db.session.get(self.User, user_id or entry.owner_id)
+                    rule = park_closure_preferences(entry.park)
+                    if rule:
+                        if not rule.automatic or not getattr(rule, entry.service):
+                            continue
+                        # Начатую подпись и её зашифрованный сеанс не передаём другому сотруднику.
+                        actor_id = entry.owner_id if entry.payload_encrypted else rule.user_id
+                    else:
+                        actor_id = entry.owner_id
+                        if not actor_id:
+                            continue
+                        prefs = self.db.session.get(self.preferences, actor_id)
+                        if prefs and not (prefs.automatic and getattr(prefs, entry.service)):
+                            continue
+                actor = self.db.session.get(self.User, actor_id) if actor_id else None
                 if not actor or (actor.username != 'vasilev' and entry.park not in (actor.allowed_parks or [])):
                     if user_id is None:
                         entry.delivery, entry.delivery_note = 'review', 'У сотрудника больше нет доступа к парку.'
@@ -3040,7 +3102,7 @@ class IncontrolOutbox:
             except Exception as exc:
                 self.db.session.rollback()
                 self.app.logger.warning('Отписка %s: %s', entry_id, type(exc).__name__)
-                retry = is_incontrol_unavailable(exc)
+                retry = is_incontrol_unavailable(exc) or isinstance(exc, PersonalAccountError)
                 message = str(exc) if isinstance(exc, (RejectionError, PersonalAccountError)) else 'Не удалось подтвердить отправку. Проверьте состояние заявки.'
                 self.finish(entry_id, token, 'waiting' if retry else 'review', message[:255])
             finally:

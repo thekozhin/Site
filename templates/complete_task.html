@@ -28,7 +28,7 @@
         <div class="card repair-closure-card">
             <div class="card-body">
                 {% if not show_print_prompt %}
-                    {% set mail_paused = mail_request and 'yandex_mail' in paused_closure_services() %}
+                    {% set mail_paused = mail_request and 'yandex_mail' in paused_closure_services(task.park) %}
                     {% set main_mode = incontrol_mode_value|default(request.form.get('main_outcome', 'reject' if request.form.get('action') == 'reject' else ('complete' if request.method == 'POST' or otk else ''))) %}
                     {% if incontrol_paused or mail_paused %}
                         <p id="deferredClosureNotice" class="small text-muted" {{ 'hidden' if main_mode == 'reject' else '' }}>После закрытия в списке «К отписке» будет заявка для {{ 'InControl и Яндекс Почты' if incontrol_paused and mail_paused else ('InControl' if incontrol_paused else 'Яндекс Почты') }}.</p>
