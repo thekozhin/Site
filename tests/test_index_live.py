@@ -332,7 +332,7 @@ def test_work_top_groups_related_positions_once_per_request():
     assert unclassified == [('100', ['Неизвестная операция'])]
 
 
-def test_repair_plan_sync_retries_and_caches_only_success(app_ctx, monkeypatch, tmp_path):
+def test_repair_plan_sync_retries_and_keeps_last_snapshot_on_timeout(app_ctx, monkeypatch, tmp_path):
     mod = app_ctx
     path = tmp_path / 'repair-plan.json'
     monkeypatch.setitem(mod.application.config, 'REPAIR_PLAN_CACHE_PATH', path)
@@ -343,7 +343,7 @@ def test_repair_plan_sync_retries_and_caches_only_success(app_ctx, monkeypatch, 
     def fetch(day, email, password, stations):
         attempts.append(day)
         assert 'Ясенево' in stations
-        if len(attempts) == 1:
+        if len(attempts) in (1, 3):
             raise mod.requests.Timeout()
         return {'Ясенево': 0, 'Теплый Стан': None}
 
@@ -351,8 +351,8 @@ def test_repair_plan_sync_retries_and_caches_only_success(app_ctx, monkeypatch, 
     assert not mod.sync_repair_plan()
     assert not path.exists()
     assert mod.sync_repair_plan()
-    assert mod.sync_repair_plan()
-    assert len(attempts) == 2
+    assert not mod.sync_repair_plan()
+    assert len(attempts) == 3
     assert mod.read_repair_plans(path, attempts[-1]) == {'Ясенево': 0, 'Теплый Стан': None}
 
 
@@ -366,17 +366,18 @@ def test_repair_plan_refreshes_existing_day_when_park_is_added(index_client, mon
     day = incontrol_now().date()
     old_plans = {'Красная Пахра': 10, 'Ясенево': 4, 'Коньково': 20, 'Теплый Стан': 12}
     path.write_text(json.dumps({'date': day.isoformat(), 'plans': old_plans}), encoding='utf-8')
+    assert mod.read_repair_plans(path, day) is None
     requests = []
 
     def fetch(plan_day, email, password, stations):
         requests.append(plan_day)
         assert stations == {*old_plans, 'Нагатино', 'Нагорная'}
-        return {**old_plans, 'Нагатино': 7}
+        return {**old_plans, 'Нагатино': 7 if len(requests) > 1 else None}
 
     monkeypatch.setattr(mod, 'fetch_repair_plans', fetch)
     assert mod.sync_repair_plan()
     assert mod.sync_repair_plan()
-    assert requests == [day]
+    assert requests == [day, day]
     user = mod.db.session.get(mod.User, user_id)
     user.allowed_parks = [*user.allowed_parks, 'Нагатино']
     mod.db.session.add(mod.Task(board_number='160607', park='Нагатино', status='in_repair',
@@ -400,7 +401,7 @@ def test_repair_plan_accepts_nagatino_station_alias(monkeypatch, station_name):
     session = Mock()
     session.post.return_value.status_code = 200
     session.get.return_value.json.return_value = {
-        'date': day.isoformat(), 'filials': [{'ploshadki': [{'name': station_name, 'planToday': 7}]}],
+        'date': day.isoformat(), 'filials': [{'ploshadki': [{'name': station_name, 'planToday': 19, 'setransRemont': 7}]}],
     }
     monkeypatch.setattr(repair_plan.requests, 'Session', lambda: nullcontext(session))
     assert repair_plan.fetch_repair_plans(day, 'test@example.com', 'test-password', {'Нагатино'}) == {'Нагатино': 7}
